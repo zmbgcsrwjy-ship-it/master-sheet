@@ -6686,7 +6686,9 @@ function openManualPayForm(leadId){
   else sel.value = cad;
   manualPayCadenceChanged();
   document.getElementById('manualpay-amount').value = m.manual_pay_amount || '';
-  document.getElementById('manualpay-nextdue').value = m.manual_pay_next_due || bLocalToday();
+  // v254: always default to today's real date — bLocalToday() can return a stale localStorage override
+  const _rd=new Date(); const _rToday=_rd.getFullYear()+'-'+String(_rd.getMonth()+1).padStart(2,'0')+'-'+String(_rd.getDate()).padStart(2,'0');
+  document.getElementById('manualpay-nextdue').value = m.manual_pay_next_due || _rToday;
   document.getElementById('manualpay-overlay').classList.add('shown');
 }
 function closeManualPayForm(){ document.getElementById('manualpay-overlay').classList.remove('shown'); _manualPayLead=null; }
