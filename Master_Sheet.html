@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 208</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 209</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -638,6 +638,7 @@ select.badge:hover{filter:brightness(1.2)}
                 <th>Total Book Funding</th><th>Avg Deal Size</th><th>Avg Deal Length</th>
                 <th>Average Fee</th><th>Banks</th><th>Book Balance</th><th>Total PNL</th>
                 <th>Kickbacks</th><th>Finance Fees</th><th>Legal</th><th>Clawback</th>
+                <th>FF Paid</th><th>Clawback Paid</th><th>Legal Paid</th>
               </tr></thead>
               <tbody id="monthly-body"></tbody>
             </table>
@@ -2306,13 +2307,13 @@ async function bookClawbackAmount(month, amount){
   const m=monthlyManual[month];
   const cur=(m&&m.clawback)||0, next=Math.round((cur+amount)*100)/100;
   if(m&&m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{Clawback:next}}]}); m.clawback=next; }
-  else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month, Clawback:next}}]}); monthlyManual[month]={_id:out.records[0].id, legal:0, clawback:next, kickbackClaw:0}; }
+  else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month, Clawback:next}}]}); monthlyManual[month]={_id:out.records[0].id, legal:0, clawback:next, kickbackClaw:0, ffPaid:false, clawbackPaid:false, legalPaid:false}; }
 }
 async function bookKickbackClaw(month, amount){
   const m=monthlyManual[month];
   const cur=(m&&m.kickbackClaw)||0, next=Math.round((cur+amount)*100)/100;
   if(m&&m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{KickbackClaw:next}}]}); m.kickbackClaw=next; }
-  else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month, KickbackClaw:next}}]}); monthlyManual[month]={_id:out.records[0].id, legal:0, clawback:0, kickbackClaw:next}; }
+  else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month, KickbackClaw:next}}]}); monthlyManual[month]={_id:out.records[0].id, legal:0, clawback:0, kickbackClaw:next, ffPaid:false, clawbackPaid:false, legalPaid:false}; }
 }
 // build 173: ONE-TIME fix — earlier claws (under the old kbPaid gate) recorded kb:0 for deals whose
 // kickback_paid flag was 0, so their kickback reversal was skipped. Under the new rule a clawed deal
@@ -2698,7 +2699,7 @@ async function loadMonthlyManual(){
   let offset=null;
   do{
     const data = await atFetchT('Monthly','GET', offset?`?offset=${offset}`:'');
-    data.records.forEach(r=>{ if(r.fields.Month) monthlyManual[r.fields.Month]={_id:r.id, legal:r.fields.Legal||0, clawback:r.fields.Clawback||0, kickbackClaw:r.fields.KickbackClaw||0}; });
+    data.records.forEach(r=>{ if(r.fields.Month) monthlyManual[r.fields.Month]={_id:r.id, legal:r.fields.Legal||0, clawback:r.fields.Clawback||0, kickbackClaw:r.fields.KickbackClaw||0, ffPaid:!!r.fields['FF Paid'], clawbackPaid:!!r.fields['Clawback Paid'], legalPaid:!!r.fields['Legal Paid']}; });
     offset = data.offset;
   } while(offset);
 }
@@ -2709,9 +2710,21 @@ async function saveMonthlyCell(month, field, value){
     if(m && m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{[field]:v}}]}); m[field.toLowerCase()]=v; }
     else{
       const out = await atFetchT('Monthly','POST','',{records:[{fields:{Month:month,[field]:v}}]});
-      monthlyManual[month]={_id:out.records[0].id, legal:field==='Legal'?v:0, clawback:field==='Clawback'?v:0, kickbackClaw:0};
+      monthlyManual[month]={_id:out.records[0].id, legal:field==='Legal'?v:0, clawback:field==='Clawback'?v:0, kickbackClaw:0, ffPaid:false, clawbackPaid:false, legalPaid:false};
     }
     showNotice(field+' saved for '+month,'success');
+  }catch(err){ showNotice('Save failed: '+err.message,'error'); }
+}
+// build 209: toggle boolean paid flags (FF Paid / Clawback Paid / Legal Paid) on Monthly records
+async function toggleMonthlyPaid(month, field){
+  const keyMap={'FF Paid':'ffPaid','Clawback Paid':'clawbackPaid','Legal Paid':'legalPaid'};
+  const fieldKey=keyMap[field]; if(!fieldKey) return;
+  const m=monthlyManual[month];
+  const next=!(m&&m[fieldKey]);
+  try{
+    if(m&&m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{[field]:next}}]}); m[fieldKey]=next; }
+    else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month,[field]:next}}]}); monthlyManual[month]={_id:out.records[0].id,legal:0,clawback:0,kickbackClaw:0,ffPaid:false,clawbackPaid:false,legalPaid:false,[fieldKey]:next}; }
+    renderMonthly();
   }catch(err){ showNotice('Save failed: '+err.message,'error'); }
 }
 // Shared month math — used by Monthly view, PNL tab, and Excel export. One source of truth.
@@ -2931,15 +2944,14 @@ async function computePnl(){
   const kicks = deals.filter(d=>(d.kickback||0)>0 && !d.kickback_paid && (d.date_funded||'').slice(0,7) === curYM)
     .map(d=>({_id:d._id, label:d.merchant, amount:d.kickback, date:d.date_funded||''}))
     .sort((a,b)=>{ const x=a.date||'9999-99', y=b.date||'9999-99'; return x<y?-1:x>y?1:0; }); // oldest → newest, dateless last
-  // build 187: FF is now due when a cohort's Our End (ourEnd > 0) turns positive — not on a fixed
-  // 4-month lag. We track which funding months' FF has already been billed by looking at the
-  // ffRows arrays stored in new-format close-out snapshots. Old snapshots (no ffRows) are not
-  // honoured — we reset to a clean slate under the new rule per Matt's decision.
+  // build 209: FF reverted to 4-month lag — deals funded 4 months ago, FF due this month.
+  // Ex: August fundings → FF due in December (HHC closes November PNL in December).
+  // getBilledFfMonths() prevents double-billing a funding month already billed in a prior close-out.
   const ffMap = ffByMonthFrom(deals);
   const billedFfMonths = getBilledFfMonths();
-  const ffRows = cohorts.filter(c=>c.ourEnd>0 && (ffMap[c.ym]||0)>0 && !billedFfMonths.has(c.ym))
-    .map(c=>({ym:c.ym, label:monthLabelFull(c.ym), amount:ffMap[c.ym]}))
-    .sort((a,b)=>a.ym<b.ym?-1:a.ym>b.ym?1:0);
+  const ffFundingMonth = addMonthsYM(curYM, -4);
+  const ffAmount = (ffMap[ffFundingMonth]||0);
+  const ffRows = (ffAmount > 0 && !billedFfMonths.has(ffFundingMonth)) ? [{ym:ffFundingMonth, label:monthLabelFull(ffFundingMonth), amount:ffAmount}] : [];
   const ffDue = ffRows.reduce((s,r)=>s+r.amount,0);
   const legalTotal = (monthlyManual[curYM]&&monthlyManual[curYM].legal)||0;
   const legalOurEnd = legalTotal*HOUSE_SPLIT; // legal is 50% house split too (June 11, 2026)
@@ -2956,9 +2968,8 @@ async function computePnl(){
   // agree — replaces the stale manual monthly field. 50% house split, same as PNL cohorts.
   const clawbackOurEndLive = clawedListForPayout.reduce((s,c)=>s+(c.bc||0),0) * HOUSE_SPLIT;
   const payableTotal = cohorts.reduce((s,c)=>s+c.payable,0);
-  // build 186: clawbacks re-added to payout (Our End 50%, splits evenly 25/25). Sal holds the clawback
-  // income on her page; each partner then nets to the same `each`. Legal stays informational only.
-  const each = (payableTotal + kickTotal - kickbackClaw - ffDue + clawbackOurEndLive)/2;
+  // build 209: legal fees now a real deduction (Our End 50%, same 25/25 split). Clawbacks unchanged.
+  const each = (payableTotal + kickTotal - kickbackClaw - ffDue - legalOurEnd + clawbackOurEndLive)/2;
   return {month: curYM, cohorts, kicks, ffDue, ffRows, legalTotal, legalOurEnd, clawbackTotal, clawbackOurEnd: clawbackOurEndLive, kickTotal, kickbackClaw, payableTotal, each};
 }
 
@@ -2967,14 +2978,14 @@ function clawedDealsForMonth(month){
     if((d.clawback_state||'').toUpperCase()!=='CLAWED') return false;
     let info=null; try{ info=JSON.parse(d.clawed_info||'null'); }catch(e){}
     return info && info.m===month;
-  }).map(d=>{ let info={}; try{info=JSON.parse(d.clawed_info||'{}');}catch(e){} return {name:d.merchant, bc:Number(info.bc)||0, kb:Number(info.kb)||0, date:info.date||''}; });
+  }).map(d=>{ let info={}; try{info=JSON.parse(d.clawed_info||'{}');}catch(e){} return {name:d.merchant, bc:Number(info.bc)||0, kb:Number(info.kb)||0, date:info.date||'', m:info.m||''}; });
 }
 function pnlRowsHtml(p){
   const sec=(label,cls)=>`<tr><td colspan="7" class="pnl-sec ${cls}">${label}</td></tr>`;
   // build 186: clawback rows now show Our End (50%) and per-partner split (25% Sal / 25% Matt).
-  // build 208: clawbackRow/kickRevRow now accept date and show it as a dim prefix, matching kicks style
-  const clawbackRow=(name,bc,date)=>{ const dt=date?`<span style="color:var(--text3);font-weight:400">${fmtDate(date)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`; };
-  const kickRevRow=(name,kb,date)=>{ const dt=date?`<span style="color:var(--text3);font-weight:400">${fmtDate(date)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
+  // build 209: clawbackRow/kickRevRow show month label prefix (e.g. "Dec-26") — PNL is month-level context
+  const clawbackRow=(name,bc,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`; };
+  const kickRevRow=(name,kb,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
   const clawedList=clawedDealsForMonth(p.month);
   const money=(v,red)=>`<td class="${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
   const moneyDiv=(v,red)=>`<td class="pnl-div ${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
@@ -3015,10 +3026,10 @@ function pnlRowsHtml(p){
   p.kicks.forEach(k=>{ const dt=k.date?`<span style="color:var(--text3);font-weight:400">${fmtDate(k.date)}</span>&nbsp;&nbsp;`:''; h+=`<tr><td style="font-weight:600">${dt}${k.label}</td>${money(k.amount)}${money(k.amount)}<td>—</td>${money(k.amount)}${moneyDiv(k.amount/2)}${money(k.amount/2)}</tr>`; });
   if(p.kicks.length) h+=subRow('Total kickbacks', sumKicks);
   if(kickbackClaw>0) h+=`<tr><td style="font-weight:600;color:var(--text2)">Kickback clawed back</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-  if(kickbackClaw>0) h+=clawedList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.date)).join('');
+  if(kickbackClaw>0) h+=clawedList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.m)).join('');
   if(kickbackClaw>0) h+=subRow('Total kickback clawed back', -sumKickClaw, true);
-  h+=sec('FINANCE FEES — DUE WHEN COHORT TURNS POSITIVE (ALL OURS)','pnl-sec-yellow');
-  // build 187: one row per cohort whose Our End went positive this month (or legacy: single 4-month-lag row)
+  h+=sec('FINANCE FEES — 4-MONTH LAG (ALL OURS)','pnl-sec-yellow');
+  // build 209: 4-month lag — one row for the funding month that is 4 months back (or legacy: multi-row for old snapshots)
   const ffRowsDisp = (p.ffRows && p.ffRows.length) ? p.ffRows : (p.ffDue > 0 ? [{ym: addMonthsYM(p.month,-4), label: monthLabelFull(addMonthsYM(p.month,-4)), amount: p.ffDue}] : []);
   if (!ffRowsDisp.length) {
     h+=`<tr><td colspan="7" style="color:var(--text3);padding-left:14px">No finance fees due this month.</td></tr>`;
@@ -3026,10 +3037,11 @@ function pnlRowsHtml(p){
     ffRowsDisp.forEach(r=>{ h+=`<tr><td style="font-weight:600">FF due (${r.label} fundings)</td>${money(-r.amount,r.amount>0)}${money(-r.amount,r.amount>0)}<td>—</td>${money(-r.amount,r.amount>0)}${moneyDiv(-r.amount/2,r.amount>0)}${money(-r.amount/2,r.amount>0)}</tr>`; });
     if (ffRowsDisp.length > 1) h+=subRow('Total FF due', -(ffRowsDisp.reduce((s,r)=>s+r.amount,0)), true);
   }
-  h+=sec('LEGAL FEES — informational (baked into balance by Pinnacle)','pnl-sec-red');
-  h+=`<tr><td style="font-weight:600">Legal</td>${money(-legalTotal,legalTotal>0)}<td>—</td><td>—</td><td>—</td><td class="pnl-div">—</td><td>—</td></tr>`;
+  h+=sec('LEGAL / COLLECTION FEES — 50% BOOK (50/50 SPLIT)','pnl-sec-red');
+  if(!legalTotal){ h+=`<tr><td colspan="7" style="color:var(--text3);padding-left:14px">No legal / collection fees this month.</td></tr>`; }
+  else { const lOE=legalTotal*HOUSE_SPLIT; h+=`<tr><td style="font-weight:600"><span style="color:var(--text3);font-weight:400">${monthLabelFull(p.month)}</span>&nbsp;&nbsp;Legal / Collection</td>${money(-legalTotal,legalTotal>0)}${money(-lOE,lOE>0)}<td>—</td><td>—</td>${moneyDiv(-lOE/2,lOE>0)}${money(-lOE/2,lOE>0)}</tr>`; }
   h+=sec('CLAWBACKS — COMMISSION RECOVERED (50/50)','pnl-sec-teal');
-  h+=clawedList.map(c=>clawbackRow(c.name,c.bc,c.date)).join('');
+  h+=clawedList.map(c=>clawbackRow(c.name,c.bc,c.m)).join('');
   if(clawedList.length) h+=subRow('Total clawbacks', sumClawback);
   h+=`<tr><td style="font-weight:800;background:var(--bg3)">PAYOUT</td><td style="background:var(--bg3)"></td><td style="background:var(--bg3)"></td><td style="background:var(--bg3)"></td><td style="background:var(--bg3)"></td><td class="pnl-div ${nz(p.each)?(p.each>0?'pnl-pos':'pnl-neg'):''}" style="font-weight:800;background:var(--bg3)">${fmt$(p.each)}</td><td class="${nz(p.each)?(p.each>0?'pnl-pos':'pnl-neg'):''}" style="font-weight:800;background:var(--bg3)">${fmt$(p.each)}</td></tr>`;
   return h;
@@ -3040,8 +3052,8 @@ function pnlRowsHtml(p){
 // build 186: clawback Our End (50%) re-added to Sal's page — it was removed in build 168 to avoid
 // double-counting with Pinnacle's balance adjustment, but the commission recovery is a separate income stream.
 function pnlSettleHtml(p){
-  // build 186: clawbackOurEnd (50% of recovered commissions) lands on Sal's page
-  const salPage = (p.payableTotal||0) + (p.clawbackOurEnd||0) - (p.ffDue||0);
+  // build 209: legal fees (Our End 50%) deducted from Sal's page alongside FF
+  const salPage = (p.payableTotal||0) + (p.clawbackOurEnd||0) - (p.ffDue||0) - (p.legalOurEnd||0);
   const mattPage = (p.kickTotal||0) - (p.kickbackClaw||0);
   const each = p.each!=null ? p.each : (salPage+mattPage)/2;
   const transfer = each - mattPage; // >0 Sal→Matt ; <0 Matt→Sal
@@ -3051,7 +3063,7 @@ function pnlSettleHtml(p){
   else line=`<span style="color:#c9a15a">→ Matt sends Sal</span><span style="color:#c9a15a">${fmt$(-transfer)}</span>`;
   return `<div style="margin:12px 80px 6px auto; padding:12px 14px; background:var(--bg3); border:1px solid var(--border2); border-radius:8px; max-width:520px">
     <div style="font-size:12px; font-weight:700; letter-spacing:.5px; color:var(--text3); margin-bottom:8px">SETTLE-UP — ${monthLabelFull(p.month)}</div>
-    <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--text2); padding:2px 0"><span>Sal's page: PNL + Clawbacks − FF</span><span style="color:var(--text)">${fmt$(salPage)}</span></div>
+    <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--text2); padding:2px 0"><span>Sal's page: PNL + Clawbacks − FF − Legal</span><span style="color:var(--text)">${fmt$(salPage)}</span></div>
     <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--text2); padding:2px 0"><span>Matt's page: MSC Kickbacks</span><span style="color:var(--text)">${fmt$(mattPage)}</span></div>
     <div style="border-top:1px solid var(--border); margin-top:6px; padding-top:8px; display:flex; justify-content:space-between; font-size:14px; font-weight:700">${line}</div>
     <div style="font-size:11px; color:var(--text3); margin-top:5px">Both partners net to ${fmt$(each)} for the month.</div>
@@ -3092,7 +3104,7 @@ async function closeOutMonth(){
     const p=await computePnl();
     if(pnlSnapshots.some(s=>s.month===p.month)){ showNotice(monthLabelFull(p.month)+' is already closed — see history.','warn'); renderPnl(); return; }
     const ffDetail = (p.ffRows&&p.ffRows.length) ? p.ffRows.map(r=>'\n  · '+r.label+': -'+fmt$(r.amount)).join('') : (p.ffDue?'\n  · -'+fmt$(p.ffDue):'');
-    const ok=confirm('Close out '+monthLabelFull(p.month)+'?\n\nPayout: '+fmt$(p.each)+' each (Sal & Matt)\nEligible month settlements (net): '+fmt$(p.payableTotal)+'\nKickbacks: '+fmt$(p.kickTotal)+(p.kickbackClaw>0?'\nKickback clawed back: -'+fmt$(p.kickbackClaw):'')+(p.clawbackOurEnd>0?'\nClawbacks (our end): +'+fmt$(p.clawbackOurEnd):'')+'\nFF deducted: '+fmt$(p.ffDue)+(ffDetail?ffDetail:'')+'\n\n(Legal fees are baked into deal balances by Pinnacle — informational only. FF is now billed when a cohort\'s Our End turns positive. Clawbacks are included.)\n\nThis locks the snapshot and settles each eligible month into the ledger. It cannot be re-run for this month.');
+    const ok=confirm('Close out '+monthLabelFull(p.month)+'?\n\nPayout: '+fmt$(p.each)+' each (Sal & Matt)\nEligible month settlements (net): '+fmt$(p.payableTotal)+'\nKickbacks: '+fmt$(p.kickTotal)+(p.kickbackClaw>0?'\nKickback clawed back: -'+fmt$(p.kickbackClaw):'')+(p.clawbackOurEnd>0?'\nClawbacks (our end): +'+fmt$(p.clawbackOurEnd):'')+'\nFF deducted (4-month lag): -'+fmt$(p.ffDue)+(ffDetail?ffDetail:'')+'\nLegal deducted (Our End 50%): -'+fmt$(p.legalOurEnd||0)+'\n\n(FF: 4-month lag from funding date. Legal / collection fees: 50% book, split 25/25. Clawbacks included.)\n\nThis locks the snapshot and settles each eligible month into the ledger. It cannot be re-run for this month.');
     if(!ok) return;
     showLoading('Closing out '+monthLabelFull(p.month)+'...');
     await atFetchT('PnlSnapshots','POST','',{records:[{fields:{Month:p.month, ClosedAt:new Date().toISOString(), SalPayout:Math.round(p.each*100)/100, MattPayout:Math.round(p.each*100)/100, DataJSON:JSON.stringify(p)}}]});
@@ -3986,7 +3998,7 @@ async function computeMonthlyRows(){
 
 async function renderMonthly(){
   const body=document.getElementById('monthly-body'), empty=document.getElementById('monthly-empty');
-  body.innerHTML='<tr><td colspan="15" style="color:var(--text3)">Loading monthly data...</td></tr>';
+  body.innerHTML='<tr><td colspan="18" style="color:var(--text3)">Loading monthly data...</td></tr>';
   // build 188: load PNL snapshots so we can show FF-paid checkmarks on months whose FF was billed
   try{ await loadPnlState(); }catch(e){}
   const billedFfMonths = getBilledFfMonths();
@@ -4002,6 +4014,13 @@ async function renderMonthly(){
       ? `<td style="${style}${nz(r.legal)?';color:var(--red)':''}">${fmt$(r.legal)}</td><td style="${style}${nz(r.clawback)?';color:#5eead4':''}">${fmt$(r.clawback)}</td>`
       : `<td><input class="m-edit" type="text" inputmode="decimal" value="${r.legal?fmt$(r.legal):''}" placeholder="$0.00" style="width:92px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:${nz(r.legal)?'var(--red)':'var(--text)'};padding:4px 8px;font-size:12px;text-align:center" onfocus="this.value=(this.value||'').replace(/[^0-9.]/g,'')" onblur="this.value=this.value.trim()?fmt$(parseFloat(this.value.replace(/[^0-9.]/g,''))||0):''" onchange="saveMonthlyCell('${r.ym}','Legal',(this.value||'').replace(/[^0-9.]/g,''))"></td>`+
         `<td><input class="m-edit" type="text" inputmode="decimal" value="${r.clawback?fmt$(r.clawback):''}" placeholder="$0.00" style="width:92px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:var(--text);padding:4px 8px;font-size:12px;text-align:center" onfocus="this.value=(this.value||'').replace(/[^0-9.]/g,'')" onblur="this.value=this.value.trim()?fmt$(parseFloat(this.value.replace(/[^0-9.]/g,''))||0):''" onchange="saveMonthlyCell('${r.ym}','Clawback',(this.value||'').replace(/[^0-9.]/g,''))"></td>`;
+    // build 209: paid check cells — green ✓ when paid, dim ○ when not, clickable toggle
+    const paidCell=(field,fieldKey)=>{
+      if(r.isTotal) return `<td style="${style}"></td>`;
+      const paid=r.ym&&(monthlyManual[r.ym]||{})[fieldKey];
+      return `<td style="text-align:center"><span style="cursor:pointer;font-size:16px;color:${paid?'var(--green)':'var(--text3)'}" onclick="toggleMonthlyPaid('${r.ym}','${field}')" title="${paid?'Mark unpaid':'Mark paid'}">${paid?'✓':'○'}</span></td>`;
+    };
+    const paidCells=paidCell('FF Paid','ffPaid')+paidCell('Clawback Paid','clawbackPaid')+paidCell('Legal Paid','legalPaid');
     return `<tr>
       <td style="${style};white-space:nowrap">${r.label}${ffCheck}</td>
       <td style="${style}">${r.tdf}</td><td style="${style}">${r.nw}</td><td style="${style}">${r.rf}</td>
@@ -4014,7 +4033,7 @@ async function renderMonthly(){
       <td class="${nz(r.pnl)?(r.pnl>0?'pnl-pos':'pnl-neg'):''}" style="${style}">${fmt$(r.pnl)}</td>
       <td style="${style}${nz(r.bonus)?';color:var(--green)':''}">${fmt$(r.bonus)}</td>
       <td style="${style}${nz(r.ffees)?';color:var(--amber)':''}">(${fmt$(r.ffees)})</td>
-      ${manualCells}
+      ${manualCells}${paidCells}
     </tr>`;
   }).join('');
 }
