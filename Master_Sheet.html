@@ -480,7 +480,7 @@ select.badge:hover{filter:brightness(1.2)}
 #panel-defaults thead th:nth-child(11),#panel-defaults tbody td:nth-child(11),
 #panel-defaults thead th:nth-child(12),#panel-defaults tbody td:nth-child(12){text-align:center}
 /* Clawback eligible: Date Funded(1), Commission at risk(5), Bounces(6), Code(7), Status(8), Days Left(9), Actions(10) */
-/* Clawed back:       Date Funded(1), Amount Clawed(5), Bounces(6), Code(7), Actions(8) */
+/* Clawed back:       Date Funded(1), Clawed Date(2→inline), Amount Clawed(6), Bounces(7), Code(8), Actions(9) */
 #panel-clawback thead th:nth-child(1),#panel-clawback tbody td:nth-child(1),
 #panel-clawback thead th:nth-child(5),#panel-clawback tbody td:nth-child(5),
 #panel-clawback thead th:nth-child(6),#panel-clawback tbody td:nth-child(6),
@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 207</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 208</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -746,7 +746,7 @@ select.badge:hover{filter:brightness(1.2)}
           <div id="clawback-empty" class="empty-state" style="display:none"><div class="icon">⏪</div><h3>Nothing to claw back</h3><p>No deals have gone bad inside the 30-day window.</p></div>
           <div class="panel-header" style="margin-top:24px"><h3>Clawed back</h3><span style="font-size:12px;color:var(--text3)">Deals you've already recovered — a running record. Each was booked into that month's Clawback.</span></div>
           <div class="table-wrap"><table><thead><tr>
-            <th>Date Funded</th><th>Merchant</th><th>Rep</th><th>ISO</th><th>Amount Clawed</th><th>Bounces</th><th>Code</th><th>Actions</th>
+            <th>Date Funded</th><th style="text-align:center">Clawed Date</th><th>Merchant</th><th>Rep</th><th>ISO</th><th>Amount Clawed</th><th>Bounces</th><th>Code</th><th>Actions</th>
           </tr></thead><tbody id="tbody-clawed"></tbody></table></div>
           <div id="clawed-empty" class="empty-state" style="display:none;padding:14px 0"><p style="color:var(--text3);margin:0">Nothing clawed back yet.</p></div>
         </div>
@@ -2245,11 +2245,14 @@ function renderClawedTable(){
     const n=(bounceByLead[d.lead_id]&&bounceByLead[d.lead_id].count)||0;
     const bcodes=[...((bounceByLead[d.lead_id]&&bounceByLead[d.lead_id].codes)||[])];
     const codeHtml = bcodes.length ? bcodes.map(c=>STOP_RCODES.includes(c)?`<span style="color:var(--red);font-weight:600">${c}</span>`:c).join(' ') : '—';
+    // build 208: parse clawed_info for the date the deal was marked clawed
+    let clawDate='—'; try{ const ci=JSON.parse(d.clawed_info||'null'); if(ci&&ci.date) clawDate=fmtDate(ci.date); }catch(e){}
     return `<tr>
       <td style="color:var(--text3)">${fmtDate(d.date_funded)}</td>
+      <td style="color:var(--text3);text-align:center">${clawDate}</td>
       <td style="font-weight:600">${dealNameHtml(d)}</td>
       <td style="color:var(--text2)">${d.rep||'—'}</td>
-      <td style="color:var(--text2)">${d.iso||'—'}</td>
+      <td style="color:var(--text2);text-align:left">${d.iso||'—'}</td>
       <td style="color:#5eead4;font-weight:600">${fmt$((d.comm_amount||0)*(d.book_pct||100)/100)}</td>
       <td>${d.frequency==='Weekly'?'<span class="wk-name">'+n+'</span>':n}</td>
       <td style="white-space:nowrap">${codeHtml}</td>
@@ -2356,7 +2359,7 @@ async function markClawed(dealId){
     await setClawbackState(dealId,'CLAWED');
     if(bookComm>0) await bookClawbackAmount(month, bookComm);
     if(kb>0) await bookKickbackClaw(month, kb);   // always reverse
-    const info={m:month, bc:bookComm, kb:(kb>0?kb:0)};   // remember exactly what/where we booked, for undo
+    const info={m:month, bc:bookComm, kb:(kb>0?kb:0), date:new Date().toISOString().slice(0,10)};   // build 208: date = day claw was recorded; remember exactly what/where we booked, for undo
     await atFetch('PATCH','',{records:[{id:dealId, fields:{ClawedInfo:JSON.stringify(info)}}]}); d.clawed_info=JSON.stringify(info);
     showNotice(`${d.merchant} clawed — ${fmt$(bookComm)} to ${month} Clawback${kb>0?`, ${fmt$(kb)} kickback reversed`:''}.`,'success',7000);
     renderMetrics(); renderClawback(); renderTable();
@@ -2964,13 +2967,14 @@ function clawedDealsForMonth(month){
     if((d.clawback_state||'').toUpperCase()!=='CLAWED') return false;
     let info=null; try{ info=JSON.parse(d.clawed_info||'null'); }catch(e){}
     return info && info.m===month;
-  }).map(d=>{ let info={}; try{info=JSON.parse(d.clawed_info||'{}');}catch(e){} return {name:d.merchant, bc:Number(info.bc)||0, kb:Number(info.kb)||0}; });
+  }).map(d=>{ let info={}; try{info=JSON.parse(d.clawed_info||'{}');}catch(e){} return {name:d.merchant, bc:Number(info.bc)||0, kb:Number(info.kb)||0, date:info.date||''}; });
 }
 function pnlRowsHtml(p){
   const sec=(label,cls)=>`<tr><td colspan="7" class="pnl-sec ${cls}">${label}</td></tr>`;
   // build 186: clawback rows now show Our End (50%) and per-partner split (25% Sal / 25% Matt).
-  const clawbackRow=(name,bc)=>`<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`;
-  const kickRevRow=(name,kb)=>`<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`;
+  // build 208: clawbackRow/kickRevRow now accept date and show it as a dim prefix, matching kicks style
+  const clawbackRow=(name,bc,date)=>{ const dt=date?`<span style="color:var(--text3);font-weight:400">${fmtDate(date)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`; };
+  const kickRevRow=(name,kb,date)=>{ const dt=date?`<span style="color:var(--text3);font-weight:400">${fmtDate(date)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
   const clawedList=clawedDealsForMonth(p.month);
   const money=(v,red)=>`<td class="${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
   const moneyDiv=(v,red)=>`<td class="pnl-div ${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
@@ -3011,7 +3015,7 @@ function pnlRowsHtml(p){
   p.kicks.forEach(k=>{ const dt=k.date?`<span style="color:var(--text3);font-weight:400">${fmtDate(k.date)}</span>&nbsp;&nbsp;`:''; h+=`<tr><td style="font-weight:600">${dt}${k.label}</td>${money(k.amount)}${money(k.amount)}<td>—</td>${money(k.amount)}${moneyDiv(k.amount/2)}${money(k.amount/2)}</tr>`; });
   if(p.kicks.length) h+=subRow('Total kickbacks', sumKicks);
   if(kickbackClaw>0) h+=`<tr><td style="font-weight:600;color:var(--text2)">Kickback clawed back</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-  if(kickbackClaw>0) h+=clawedList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb)).join('');
+  if(kickbackClaw>0) h+=clawedList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.date)).join('');
   if(kickbackClaw>0) h+=subRow('Total kickback clawed back', -sumKickClaw, true);
   h+=sec('FINANCE FEES — DUE WHEN COHORT TURNS POSITIVE (ALL OURS)','pnl-sec-yellow');
   // build 187: one row per cohort whose Our End went positive this month (or legacy: single 4-month-lag row)
@@ -3025,7 +3029,7 @@ function pnlRowsHtml(p){
   h+=sec('LEGAL FEES — informational (baked into balance by Pinnacle)','pnl-sec-red');
   h+=`<tr><td style="font-weight:600">Legal</td>${money(-legalTotal,legalTotal>0)}<td>—</td><td>—</td><td>—</td><td class="pnl-div">—</td><td>—</td></tr>`;
   h+=sec('CLAWBACKS — COMMISSION RECOVERED (50/50)','pnl-sec-teal');
-  h+=clawedList.map(c=>clawbackRow(c.name,c.bc)).join('');
+  h+=clawedList.map(c=>clawbackRow(c.name,c.bc,c.date)).join('');
   if(clawedList.length) h+=subRow('Total clawbacks', sumClawback);
   h+=`<tr><td style="font-weight:800;background:var(--bg3)">PAYOUT</td><td style="background:var(--bg3)"></td><td style="background:var(--bg3)"></td><td style="background:var(--bg3)"></td><td style="background:var(--bg3)"></td><td class="pnl-div ${nz(p.each)?(p.each>0?'pnl-pos':'pnl-neg'):''}" style="font-weight:800;background:var(--bg3)">${fmt$(p.each)}</td><td class="${nz(p.each)?(p.each>0?'pnl-pos':'pnl-neg'):''}" style="font-weight:800;background:var(--bg3)">${fmt$(p.each)}</td></tr>`;
   return h;
