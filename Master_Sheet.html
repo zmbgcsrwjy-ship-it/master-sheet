@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 216</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 217</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -3031,7 +3031,7 @@ function pnlRowsHtml(p){
   // build 186: clawback rows now show Our End (50%) and per-partner split (25% Sal / 25% Matt).
   // build 209: clawbackRow/kickRevRow show month label prefix (e.g. "Dec-26") — PNL is month-level context
   const clawbackRow=(name,bc,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`; };
-  const kickRevRow=(name,kb,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
+  const kickRevRow=(name,kb,date)=>{ const dt=date?`<span style="color:var(--text3);font-weight:400">${fmtDate(date)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
   // build 216: kickbackList for kickback section (curYM claws, no gate); clawedList for commission section (cross-month, positive cohort)
   const kickbackList=p.kickbackList||clawedDealsForMonth(p.month); // fallback for old snapshots
   const clawedList=p.clawedList||[]; // commission recovered — cross-month, cohort-gated
@@ -3074,7 +3074,7 @@ function pnlRowsHtml(p){
   p.kicks.forEach(k=>{ const dt=k.date?`<span style="color:var(--text3);font-weight:400">${fmtDate(k.date)}</span>&nbsp;&nbsp;`:''; h+=`<tr><td style="font-weight:600">${dt}${k.label}</td>${money(k.amount)}${money(k.amount)}<td>—</td>${money(k.amount)}${moneyDiv(k.amount/2)}${money(k.amount/2)}</tr>`; });
   if(p.kicks.length) h+=subRow('Total kickbacks', sumKicks);
   if(kickbackClaw>0) h+=`<tr><td style="font-weight:600;color:var(--text2)">Kickback clawed back</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-  if(kickbackClaw>0) h+=kickbackList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.m)).join('');
+  if(kickbackClaw>0) h+=kickbackList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.date)).join('');
   if(kickbackClaw>0) h+=subRow('Total kickback clawed back', -sumKickClaw, true);
   h+=sec('FINANCE FEES — 4-MONTH LAG (ALL OURS)','pnl-sec-yellow');
   // build 209: 4-month lag — one row for the funding month that is 4 months back (or legacy: multi-row for old snapshots)
