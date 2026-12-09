@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 214</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 215</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -2250,8 +2250,8 @@ function renderClawedTable(){
     // build 213: editable if no date set; build 214: locked (read-only) once a date is saved
     let clawDateIso=''; try{ const ci=JSON.parse(d.clawed_info||'null'); if(ci&&ci.date) clawDateIso=ci.date; }catch(e){}
     const clawDateCell=clawDateIso
-      ? `<span style="color:var(--text3);font-size:13px">${fmtDate(clawDateIso)}</span>`
-      : `<input type="date" style="background:transparent;border:none;border-bottom:1px solid var(--border);color:var(--text3);font-size:13px;padding:2px 4px;width:120px;cursor:pointer;text-align:center" onchange="saveClawDate('${d._id}',this.value)" title="Set clawed date">`;
+      ? `<span style="color:var(--text3)">${fmtDate(clawDateIso)}</span>`
+      : `<input type="date" style="background:transparent;border:none;border-bottom:1px solid var(--border);color:var(--text3);padding:2px 4px;width:120px;cursor:pointer;text-align:center" onchange="saveClawDate('${d._id}',this.value)" title="Set clawed date">`;
     return `<tr>
       <td style="color:var(--text3)">${fmtDate(d.date_funded)}</td>
       <td style="text-align:center">${clawDateCell}</td>
