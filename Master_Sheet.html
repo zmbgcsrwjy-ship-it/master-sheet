@@ -2915,8 +2915,15 @@ function getBilledFfMonths(){
 // build 211: track which claw-months' commission recoveries have already been paid out in a close-out
 function getBilledClawMonths(){
   const s=new Set();
+  // build 220: all claw months before 2026-11 were manually settled in full outside the system —
+  // treat them as billed so they never surface in commission-recovered again.
+  // Only November 2026+ claw months (Lina Cerrone and future) are still outstanding.
   pnlSnapshots.forEach(snap=>{
     try{ const sd=JSON.parse(snap.data||'{}'); (sd.billedClawMonths||[]).forEach(m=>s.add(m)); }catch(e){}
+  });
+  deals.filter(d=>(d.clawback_state||'').toUpperCase()==='CLAWED').forEach(d=>{
+    let info=null; try{info=JSON.parse(d.clawed_info||'null');}catch(e){}
+    if(info&&info.m&&info.m<'2026-11') s.add(info.m);
   });
   return s;
 }
