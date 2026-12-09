@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 209</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 210</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -638,7 +638,7 @@ select.badge:hover{filter:brightness(1.2)}
                 <th>Total Book Funding</th><th>Avg Deal Size</th><th>Avg Deal Length</th>
                 <th>Average Fee</th><th>Banks</th><th>Book Balance</th><th>Total PNL</th>
                 <th>Kickbacks</th><th>Finance Fees</th><th>Legal</th><th>Clawback</th>
-                <th>FF Paid</th><th>Clawback Paid</th><th>Legal Paid</th>
+                <th>FF Paid</th><th>Legal Paid</th><th>Clawback Paid</th>
               </tr></thead>
               <tbody id="monthly-body"></tbody>
             </table>
@@ -2722,8 +2722,8 @@ async function toggleMonthlyPaid(month, field){
   const m=monthlyManual[month];
   const next=!(m&&m[fieldKey]);
   try{
-    if(m&&m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{[field]:next}}]}); m[fieldKey]=next; }
-    else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month,[field]:next}}]}); monthlyManual[month]={_id:out.records[0].id,legal:0,clawback:0,kickbackClaw:0,ffPaid:false,clawbackPaid:false,legalPaid:false,[fieldKey]:next}; }
+    if(m&&m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{[field]:next}}], typecast:true}); m[fieldKey]=next; }
+    else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month,[field]:next}}], typecast:true}); monthlyManual[month]={_id:out.records[0].id,legal:0,clawback:0,kickbackClaw:0,ffPaid:false,clawbackPaid:false,legalPaid:false,[fieldKey]:next}; }
     renderMonthly();
   }catch(err){ showNotice('Save failed: '+err.message,'error'); }
 }
@@ -4020,7 +4020,7 @@ async function renderMonthly(){
       const paid=r.ym&&(monthlyManual[r.ym]||{})[fieldKey];
       return `<td style="text-align:center"><span style="cursor:pointer;font-size:16px;color:${paid?'var(--green)':'var(--text3)'}" onclick="toggleMonthlyPaid('${r.ym}','${field}')" title="${paid?'Mark unpaid':'Mark paid'}">${paid?'✓':'○'}</span></td>`;
     };
-    const paidCells=paidCell('FF Paid','ffPaid')+paidCell('Clawback Paid','clawbackPaid')+paidCell('Legal Paid','legalPaid');
+    const paidCells=paidCell('FF Paid','ffPaid')+paidCell('Legal Paid','legalPaid')+paidCell('Clawback Paid','clawbackPaid');
     return `<tr>
       <td style="${style};white-space:nowrap">${r.label}${ffCheck}</td>
       <td style="${style}">${r.tdf}</td><td style="${style}">${r.nw}</td><td style="${style}">${r.rf}</td>
