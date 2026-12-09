@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 210</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 211</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -2715,15 +2715,24 @@ async function saveMonthlyCell(month, field, value){
     showNotice(field+' saved for '+month,'success');
   }catch(err){ showNotice('Save failed: '+err.message,'error'); }
 }
-// build 209: toggle boolean paid flags (FF Paid / Clawback Paid / Legal Paid) on Monthly records
+// build 211: toggle boolean paid flags (FF Paid / Legal Paid / Clawback Paid) on Monthly records.
+// Uses upsert POST (performUpsert + typecast) so Airtable auto-creates the checkbox field on first
+// toggle — a plain PATCH cannot create new fields even with typecast:true.
 async function toggleMonthlyPaid(month, field){
   const keyMap={'FF Paid':'ffPaid','Clawback Paid':'clawbackPaid','Legal Paid':'legalPaid'};
   const fieldKey=keyMap[field]; if(!fieldKey) return;
   const m=monthlyManual[month];
   const next=!(m&&m[fieldKey]);
   try{
-    if(m&&m._id){ await atFetchT('Monthly','PATCH','',{records:[{id:m._id, fields:{[field]:next}}], typecast:true}); m[fieldKey]=next; }
-    else{ const out=await atFetchT('Monthly','POST','',{records:[{fields:{Month:month,[field]:next}}], typecast:true}); monthlyManual[month]={_id:out.records[0].id,legal:0,clawback:0,kickbackClaw:0,ffPaid:false,clawbackPaid:false,legalPaid:false,[fieldKey]:next}; }
+    const out=await atFetchT('Monthly','POST','',{
+      records:[{fields:{Month:month,[field]:next}}],
+      performUpsert:{fieldsToMergeOn:['Month']},
+      typecast:true
+    });
+    const rec=out.records[0];
+    if(!monthlyManual[month]) monthlyManual[month]={legal:0,clawback:0,kickbackClaw:0,ffPaid:false,clawbackPaid:false,legalPaid:false};
+    monthlyManual[month]._id=rec.id;
+    monthlyManual[month][fieldKey]=next;
     renderMonthly();
   }catch(err){ showNotice('Save failed: '+err.message,'error'); }
 }
@@ -2878,6 +2887,14 @@ function getBilledFfMonths(){
   });
   return s;
 }
+// build 211: track which claw-months' commission recoveries have already been paid out in a close-out
+function getBilledClawMonths(){
+  const s=new Set();
+  pnlSnapshots.forEach(snap=>{
+    try{ const sd=JSON.parse(snap.data||'{}'); (sd.billedClawMonths||[]).forEach(m=>s.add(m)); }catch(e){}
+  });
+  return s;
+}
 
 async function computePnl(){
   try{ await loadMonthlyManual(); }catch(e){ monthlyManual={}; }
@@ -2958,19 +2975,30 @@ async function computePnl(){
   const clawbackTotal = (monthlyManual[curYM]&&monthlyManual[curYM].clawback)||0;
   const clawbackOurEnd = clawbackTotal*HOUSE_SPLIT; // clawback recovered commission — income, 50% house split like legal
   const kickTotal = kicks.reduce((s,k)=>s+k.amount,0);
-  // build 178: the kickback-clawed-back total that feeds the payout MUST equal the sum of the clawed
-  // deals shown in the list below — otherwise the displayed clawbacks and the math diverge (July showed
-  // 4 clawbacks totaling -$727.50 but the stored KickbackClaw total was only -$547.50, so JSUNDERGROUND's
-  // $180 was shown but not subtracted). Derive it from clawedDealsForMonth so display == math, always.
-  const clawedListForPayout = clawedDealsForMonth(curYM);
-  const kickbackClaw = clawedListForPayout.reduce((s,c)=>s+(c.kb||0),0);
-  // build 186: clawbackOurEnd re-derived from the clawed deals list so display and payout math always
-  // agree — replaces the stale manual monthly field. 50% house split, same as PNL cohorts.
-  const clawbackOurEndLive = clawedListForPayout.reduce((s,c)=>s+(c.bc||0),0) * HOUSE_SPLIT;
+  // build 211: clawback recovery shows in PNL only when the claw-month's cohort (ourEnd > 0) turns
+  // positive — mirrors FF logic. getBilledClawMonths() prevents double-billing already-paid claw months.
+  // Multiple claw months can be pending at once; all show until paid out in a close-out.
+  const billedClawMonths = getBilledClawMonths();
+  const cohortMap={}; cohorts.forEach(c=>{ cohortMap[c.ym]=c; });
+  const pendingClawMonths=new Set();
+  deals.filter(d=>(d.clawback_state||'').toUpperCase()==='CLAWED').forEach(d=>{
+    let info=null; try{info=JSON.parse(d.clawed_info||'null');}catch(e){}
+    if(!info||!info.m) return;
+    if(billedClawMonths.has(info.m)) return;
+    const cohort=cohortMap[info.m];
+    if(cohort&&cohort.ourEnd>0) pendingClawMonths.add(info.m);
+  });
+  const clawedList=deals.filter(d=>{
+    if((d.clawback_state||'').toUpperCase()!=='CLAWED') return false;
+    let info=null; try{info=JSON.parse(d.clawed_info||'null');}catch(e){}
+    return info&&pendingClawMonths.has(info.m);
+  }).map(d=>{ let info={}; try{info=JSON.parse(d.clawed_info||'{}');}catch(e){} return {name:d.merchant, bc:Number(info.bc)||0, kb:Number(info.kb)||0, date:info.date||'', m:info.m||''}; });
+  const kickbackClaw = clawedList.reduce((s,c)=>s+(c.kb||0),0);
+  const clawbackOurEndLive = clawedList.reduce((s,c)=>s+(c.bc||0),0) * HOUSE_SPLIT;
   const payableTotal = cohorts.reduce((s,c)=>s+c.payable,0);
   // build 209: legal fees now a real deduction (Our End 50%, same 25/25 split). Clawbacks unchanged.
   const each = (payableTotal + kickTotal - kickbackClaw - ffDue - legalOurEnd + clawbackOurEndLive)/2;
-  return {month: curYM, cohorts, kicks, ffDue, ffRows, legalTotal, legalOurEnd, clawbackTotal, clawbackOurEnd: clawbackOurEndLive, kickTotal, kickbackClaw, payableTotal, each};
+  return {month: curYM, cohorts, kicks, ffDue, ffRows, legalTotal, legalOurEnd, clawbackTotal, clawbackOurEnd: clawbackOurEndLive, kickTotal, kickbackClaw, payableTotal, each, clawedList, billedClawMonths:[...pendingClawMonths]};
 }
 
 function clawedDealsForMonth(month){
@@ -2986,7 +3014,7 @@ function pnlRowsHtml(p){
   // build 209: clawbackRow/kickRevRow show month label prefix (e.g. "Dec-26") — PNL is month-level context
   const clawbackRow=(name,bc,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`; };
   const kickRevRow=(name,kb,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
-  const clawedList=clawedDealsForMonth(p.month);
+  const clawedList=p.clawedList||clawedDealsForMonth(p.month); // fallback for old snapshots
   const money=(v,red)=>`<td class="${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
   const moneyDiv=(v,red)=>`<td class="pnl-div ${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
   // tolerate legacy (build 12) snapshots
