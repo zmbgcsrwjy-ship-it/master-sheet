@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 212</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 213</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -2247,10 +2247,12 @@ function renderClawedTable(){
     const bcodes=[...((bounceByLead[d.lead_id]&&bounceByLead[d.lead_id].codes)||[])];
     const codeHtml = bcodes.length ? bcodes.map(c=>STOP_RCODES.includes(c)?`<span style="color:var(--red);font-weight:600">${c}</span>`:c).join(' ') : '—';
     // build 208: parse clawed_info for the date the deal was marked clawed
-    let clawDate='—'; try{ const ci=JSON.parse(d.clawed_info||'null'); if(ci&&ci.date) clawDate=fmtDate(ci.date); }catch(e){}
+    // build 213: clawed date is now an editable inline date input
+    let clawDateIso=''; try{ const ci=JSON.parse(d.clawed_info||'null'); if(ci&&ci.date) clawDateIso=ci.date; }catch(e){}
+    const clawDateInput=`<input type="date" value="${clawDateIso}" style="background:transparent;border:none;border-bottom:1px solid var(--border);color:var(--text3);font-size:13px;padding:2px 4px;width:120px;cursor:pointer;text-align:center" onchange="saveClawDate('${d._id}',this.value)" title="Click to set clawed date">`;
     return `<tr>
       <td style="color:var(--text3)">${fmtDate(d.date_funded)}</td>
-      <td style="color:var(--text3);text-align:center">${clawDate}</td>
+      <td style="text-align:center">${clawDateInput}</td>
       <td style="font-weight:600">${dealNameHtml(d)}</td>
       <td style="color:var(--text2)">${d.rep||'—'}</td>
       <td style="color:var(--text2);text-align:left">${d.iso||'—'}</td>
@@ -2260,6 +2262,18 @@ function renderClawedTable(){
       <td style="white-space:nowrap"><button class="btn btn-sm" onclick="undoClawback('${d._id}')">↩ Undo</button></td>
     </tr>`;
   }).join('');
+}
+async function saveClawDate(dealId, dateStr){
+  const d=deals.find(x=>x._id===dealId); if(!d) return;
+  let info={}; try{ info=JSON.parse(d.clawed_info||'{}'); }catch(e){}
+  info.date=dateStr||'';
+  info.m=dateStr?dateStr.slice(0,7):(info.m||'');
+  try{
+    await atFetch('PATCH','',{records:[{id:dealId,fields:{ClawedInfo:JSON.stringify(info)}}]});
+    d.clawed_info=JSON.stringify(info);
+    showNotice('Clawed date saved','success');
+    renderClawedTable();
+  }catch(err){ showNotice('Save failed: '+err.message,'error'); }
 }
 function renderClawback(){
   const rows=deals.filter(d=>clawbackTier(d));
