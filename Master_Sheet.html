@@ -2731,7 +2731,7 @@ async function saveMonthlyCell(month, field, value){
     showNotice(field+' saved for '+month,'success');
   }catch(err){ showNotice('Save failed: '+err.message,'error'); }
 }
-// build 211: toggle boolean paid flags (FF Paid / Legal Paid / Clawback Paid) on Monthly records.
+// build 219: toggle paid flags — PATCH existing record by ID, POST new if no ID; removes broken performUpsert.
 // Uses upsert POST (performUpsert + typecast) so Airtable auto-creates the checkbox field on first
 // toggle — a plain PATCH cannot create new fields even with typecast:true.
 async function toggleMonthlyPaid(month, field){
@@ -2739,13 +2739,22 @@ async function toggleMonthlyPaid(month, field){
   const fieldKey=keyMap[field]; if(!fieldKey) return;
   const m=monthlyManual[month];
   const next=!(m&&m[fieldKey]);
+  const existingId=m&&m._id;
   try{
-    const out=await atFetchT('Monthly','POST','',{
-      records:[{fields:{Month:month,[field]:next}}],
-      performUpsert:{fieldsToMergeOn:['Month']},
-      typecast:true
-    });
-    const rec=out.records[0];
+    let rec;
+    if(existingId){
+      // Record exists — PATCH it
+      const out=await atFetchT('Monthly','PATCH','',{
+        records:[{id:existingId,fields:{[field]:next}}]
+      });
+      rec=out.records[0];
+    } else {
+      // No record yet — POST to create
+      const out=await atFetchT('Monthly','POST','',{
+        records:[{fields:{Month:month,[field]:next}}]
+      });
+      rec=out.records[0];
+    }
     if(!monthlyManual[month]) monthlyManual[month]={legal:0,clawback:0,kickbackClaw:0,ffPaid:false,clawbackPaid:false,legalPaid:false};
     monthlyManual[month]._id=rec.id;
     monthlyManual[month][fieldKey]=next;
