@@ -535,7 +535,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 215</b></span>
+        <span><b style="color:var(--text2)" title="Added section subtotals to the PNL tab: Total PNL, Total kickbacks, Total kickback clawed back, and Total clawbacks — a neat sum row at the end of each section.">LIVE · build 216</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -2991,18 +2991,32 @@ async function computePnl(){
   const clawbackTotal = (monthlyManual[curYM]&&monthlyManual[curYM].clawback)||0;
   const clawbackOurEnd = clawbackTotal*HOUSE_SPLIT; // clawback recovered commission — income, 50% house split like legal
   const kickTotal = kicks.reduce((s,k)=>s+k.amount,0);
-  // build 212: kickbackClaw always uses deals clawed THIS month (immediate rep debit, no cohort gate).
-  // clawbackOurEndLive (commission recovery) uses same deals but gated on curYM cohort turning positive.
-  // No cross-month contamination — each month only deals with its own clawbacks.
+  // build 216: TWO separate clawback lists, each with its own rule:
+  // kickbackList = deals clawed IN curYM (clawed_info.m === curYM), no cohort gate — always immediate rep debit.
+  // clawedList   = cross-month: any claw month whose cohort.ourEnd > 0 and hasn't been billed in a close-out.
+  //   When a prior month's cohort turns positive this month, its clawback commission recovery surfaces here.
   const curMonthClawed = clawedDealsForMonth(curYM);
   const kickbackClaw = curMonthClawed.reduce((s,c)=>s+(c.kb||0),0);
-  const curCohort = cohorts.find(c=>c.ym===curYM);
-  const clawedList = (curCohort && curCohort.ourEnd > 0) ? curMonthClawed : [];
+  const billedClawMonths = getBilledClawMonths();
+  const cohortMap={}; cohorts.forEach(c=>{ cohortMap[c.ym]=c; });
+  const pendingClawMonths=new Set();
+  deals.filter(d=>(d.clawback_state||'').toUpperCase()==='CLAWED').forEach(d=>{
+    let info=null; try{info=JSON.parse(d.clawed_info||'null');}catch(e){}
+    if(!info||!info.m) return;
+    if(billedClawMonths.has(info.m)) return;
+    const cohort=cohortMap[info.m];
+    if(cohort&&cohort.ourEnd>0) pendingClawMonths.add(info.m);
+  });
+  const clawedList=deals.filter(d=>{
+    if((d.clawback_state||'').toUpperCase()!=='CLAWED') return false;
+    let info=null; try{info=JSON.parse(d.clawed_info||'null');}catch(e){}
+    return info&&pendingClawMonths.has(info.m);
+  }).map(d=>{ let info={}; try{info=JSON.parse(d.clawed_info||'{}');}catch(e){} return {name:d.merchant, bc:Number(info.bc)||0, kb:Number(info.kb)||0, date:info.date||'', m:info.m||''}; });
   const clawbackOurEndLive = clawedList.reduce((s,c)=>s+(c.bc||0),0) * HOUSE_SPLIT;
   const payableTotal = cohorts.reduce((s,c)=>s+c.payable,0);
   // build 209: legal fees now a real deduction (Our End 50%, same 25/25 split). Clawbacks unchanged.
   const each = (payableTotal + kickTotal - kickbackClaw - ffDue - legalOurEnd + clawbackOurEndLive)/2;
-  return {month: curYM, cohorts, kicks, ffDue, ffRows, legalTotal, legalOurEnd, clawbackTotal, clawbackOurEnd: clawbackOurEndLive, kickTotal, kickbackClaw, payableTotal, each, clawedList};
+  return {month: curYM, cohorts, kicks, ffDue, ffRows, legalTotal, legalOurEnd, clawbackTotal, clawbackOurEnd: clawbackOurEndLive, kickTotal, kickbackClaw, payableTotal, each, kickbackList: curMonthClawed, clawedList};
 }
 
 function clawedDealsForMonth(month){
@@ -3018,7 +3032,9 @@ function pnlRowsHtml(p){
   // build 209: clawbackRow/kickRevRow show month label prefix (e.g. "Dec-26") — PNL is month-level context
   const clawbackRow=(name,bc,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(bc)}${money(bc*HOUSE_SPLIT)}<td>—</td><td>—</td>${moneyDiv(bc*HOUSE_SPLIT/2)}${money(bc*HOUSE_SPLIT/2)}</tr>`; };
   const kickRevRow=(name,kb,m)=>{ const dt=m?`<span style="color:var(--text3);font-weight:400">${monthLabel(m)}</span>&nbsp;&nbsp;`:''; return `<tr><td style="padding-left:22px;color:var(--text);font-weight:500">${dt}${name}</td>${money(-kb,true)}${money(-kb,true)}<td>—</td>${money(-kb,true)}${moneyDiv(-kb/2,true)}${money(-kb/2,true)}</tr>`; };
-  const clawedList=p.clawedList||clawedDealsForMonth(p.month); // fallback for old snapshots
+  // build 216: kickbackList for kickback section (curYM claws, no gate); clawedList for commission section (cross-month, positive cohort)
+  const kickbackList=p.kickbackList||clawedDealsForMonth(p.month); // fallback for old snapshots
+  const clawedList=p.clawedList||[]; // commission recovered — cross-month, cohort-gated
   const money=(v,red)=>`<td class="${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
   const moneyDiv=(v,red)=>`<td class="pnl-div ${red||(v<-0.005)?'pnl-neg':''}">${v==null?'—':fmt$(v)}</td>`;
   // tolerate legacy (build 12) snapshots
@@ -3033,8 +3049,8 @@ function pnlRowsHtml(p){
   const subRow=(label,total,red)=>`<tr class="pnl-subtotal"><td style="font-weight:700;color:var(--text2);text-align:right;padding-right:14px">${label}</td><td class="${red||(total<-0.005)?'pnl-neg':'pnl-pos'}" style="font-weight:800">${fmt$(total)}</td><td></td><td></td><td></td><td class="pnl-div"></td><td></td></tr>`;
   const sumPnl   = p.cohorts.reduce((s,c)=>s+(c.pnl||0),0);
   const sumKicks = p.kicks.reduce((s,k)=>s+(k.amount||0),0);
-  const sumKickClaw = clawedList.reduce((s,c)=>s+(c.kb||0),0);
-  const sumClawback = clawedList.reduce((s,c)=>s+(c.bc||0),0);
+  const sumKickClaw = kickbackList.reduce((s,c)=>s+(c.kb||0),0); // from kickbackList (curYM claws)
+  const sumClawback = clawedList.reduce((s,c)=>s+(c.bc||0),0);   // from clawedList (commission section)
   let h='';
   h+=sec('MONTHLY PNL','pnl-sec-blue');
   if(!p.cohorts.length) h+='<tr><td colspan="7" style="color:var(--text3)">No funded deals yet.</td></tr>';
@@ -3058,7 +3074,7 @@ function pnlRowsHtml(p){
   p.kicks.forEach(k=>{ const dt=k.date?`<span style="color:var(--text3);font-weight:400">${fmtDate(k.date)}</span>&nbsp;&nbsp;`:''; h+=`<tr><td style="font-weight:600">${dt}${k.label}</td>${money(k.amount)}${money(k.amount)}<td>—</td>${money(k.amount)}${moneyDiv(k.amount/2)}${money(k.amount/2)}</tr>`; });
   if(p.kicks.length) h+=subRow('Total kickbacks', sumKicks);
   if(kickbackClaw>0) h+=`<tr><td style="font-weight:600;color:var(--text2)">Kickback clawed back</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-  if(kickbackClaw>0) h+=clawedList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.m)).join('');
+  if(kickbackClaw>0) h+=kickbackList.filter(c=>c.kb>0).map(c=>kickRevRow(c.name,c.kb,c.m)).join('');
   if(kickbackClaw>0) h+=subRow('Total kickback clawed back', -sumKickClaw, true);
   h+=sec('FINANCE FEES — 4-MONTH LAG (ALL OURS)','pnl-sec-yellow');
   // build 209: 4-month lag — one row for the funding month that is 4 months back (or legacy: multi-row for old snapshots)
