@@ -405,6 +405,7 @@ select.badge:hover{filter:brightness(1.2)}
 /* Build 29: frozen Date Funded + Name columns (All Deals), inline kickback editing */
 #panel-book thead th:nth-child(1),#panel-book tbody td:nth-child(1){position:sticky;left:0;z-index:2;background:var(--bg2);width:106px;min-width:106px;max-width:106px;overflow:hidden;text-align:center}
 #panel-book thead th:nth-child(2),#panel-book tbody td:nth-child(2){position:sticky;left:106px;z-index:2;background:var(--bg2);box-shadow:6px 0 8px -4px rgba(0,0,0,.55)}
+#panel-book thead th:nth-child(25),#panel-book tbody td:nth-child(25){width:70px;min-width:70px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #panel-book thead th:nth-child(1),#panel-book thead th:nth-child(2){z-index:5;background:var(--bg3)}
 /* build 31: tighten REFI rows + center the Start Date column */
 #panel-renewal table,#panel-defaults table{font-size:12px}
@@ -536,7 +537,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="FF &amp; legal on 3-month lag; clawback commission recovered same month as clawback; monthly paid buttons fixed.">LIVE · build 223</b></span>
+        <span><b style="color:var(--text2)" title="FF &amp; legal on 3-month lag; clawback commission recovered same month as clawback; monthly paid buttons fixed.">LIVE · build 224</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -622,7 +623,7 @@ select.badge:hover{filter:brightness(1.2)}
                 <th onclick="sortBy('term')">Length ↕</th>
                 <th onclick="sortBy('pct_paid')">% Paid ↕</th>
                 <th>Status</th><th>Funder</th><th style="text-align:center">Kickback</th>
-                <th style="max-width:90px;width:90px;overflow:hidden">ISO</th><th>Payment</th><th onclick="sortBy('lead_id')">Lead ID ↕</th><th></th>
+                <th>ISO</th><th>Payment</th><th onclick="sortBy('lead_id')">Lead ID ↕</th><th></th>
               </tr></thead>
               <tbody id="tbody"></tbody>
             </table>
