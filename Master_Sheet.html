@@ -537,7 +537,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="Build 225: Removed-by-HHC flag (shown, excluded from PNL + write-off totals). FF &amp; legal on 3-month lag; clawback commission recovered same month as clawback.">LIVE · build 225</b></span>
+        <span><b style="color:var(--text2)" title="Build 226: Pinnacle change review — pop-up when an upload disagrees with Airtable (Apply / Ignore). Build 225: Removed-by-HHC flag (shown, excluded from PNL + write-off totals). FF &amp; legal on 3-month lag; clawback commission recovered same month as clawback.">LIVE · build 226</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -1390,6 +1390,127 @@ async function loadDeals() {
 // End-of-day ritual: upload the CRM csv; anything not on the book gets added
 // through the same lifecycle law as saveDeal (NEW vs REFI by QB-name chain,
 // prior auto-COMPLETED). Dedupe key: Lead ID. Re-running is always safe.
+
+// ─── PINNACLE CHANGE REVIEW (build 226) ──────────────────
+// When a Pinnacle upload disagrees with what is already in Airtable, show the differences and let
+// Matt Apply (write to Airtable) or Ignore each one. Ignores are remembered per deal+kind until
+// Pinnacle's value changes again (localStorage ms_pin_ignores — values only, never tokens).
+const PIN_IGN_KEY='ms_pin_ignores';
+function pinIgnores(){ try{ return JSON.parse(localStorage.getItem(PIN_IGN_KEY)||'{}')||{}; }catch(e){ return {}; } }
+function pinSaveIgnores(o){ try{ localStorage.setItem(PIN_IGN_KEY, JSON.stringify(o)); }catch(e){} }
+function pinDealKey(d){ return String(d.lead_id||'')+'|'+String(d.date_funded||'')+'|'+Math.round(Number(d.rtr||0)); }
+function pinDealLabel(d){ return esc0(d.merchant||'')+' <span style="color:var(--text3)">· '+esc0(d.date_funded||'no date')+' · '+fmt$(d.funded||0)+'</span>'; }
+const PIN_KINDS={
+  terms:  {title:'Deal terms changed in Pinnacle', color:'#f5c26b'},
+  status: {title:'Status differs from Pinnacle',   color:'#6ea8fe'},
+  balance:{title:'Balance went UP',                color:'#ff8a8a'},
+  missing:{title:'On our sheet, not in Pinnacle',  color:'#c4a5ff'},
+  info:   {title:'In Pinnacle, not on our sheet',  color:'#5eead4'}
+};
+// items: [{key, kind, deal, lines:[[label, ours, pinnacle]], fields:{Airtable field:value}, sig, def:'apply'|'ignore', note, label}]
+// resolves {approved:[items], cancelled:bool}
+function pinReview(source, items){
+  const ign=pinIgnores();
+  items=items.filter(it=>ign[it.key]!==it.sig);
+  if(!items.length) return Promise.resolve({approved:[],cancelled:false,shown:0});
+  return new Promise(resolve=>{
+    items.forEach(it=>{ it.choice = it.noApply ? 'ignore' : (it.def||'apply'); });
+    const bg=document.createElement('div'); bg.className='modal-bg'; bg.style.zIndex=900;
+    const render=()=>{
+      const groups={}; items.forEach((it,i)=>{ (groups[it.kind]=groups[it.kind]||[]).push([it,i]); });
+      let h='<div class="modal" style="width:min(760px,96vw)">'+
+        '<div class="modal-title">⚠️ '+items.length+' change'+(items.length!==1?'s':'')+' found in '+esc0(source)+'</div>'+
+        '<div class="modal-sub">Pinnacle disagrees with what is in Airtable. <b>Apply</b> writes Pinnacle\'s value to Airtable. <b>Ignore</b> leaves Airtable alone and stays quiet about it until Pinnacle\'s value changes again. Normal balance payments sync on their own.</div>';
+      Object.keys(PIN_KINDS).forEach(k=>{
+        if(!groups[k]) return;
+        h+='<div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:'+PIN_KINDS[k].color+';margin:14px 0 6px">'+PIN_KINDS[k].title+' ('+groups[k].length+')</div>';
+        groups[k].forEach(([it,i])=>{
+          const ap=it.choice==='apply';
+          h+='<div style="border:1px solid var(--border);border-radius:8px;padding:9px 11px;margin-bottom:6px;background:var(--bg3);display:flex;gap:12px;align-items:center">'+
+            '<div style="flex:1;min-width:0"><div style="font-weight:600;font-size:13px">'+(it.label||pinDealLabel(it.deal))+'</div>'+
+            (it.lines||[]).map(l=>'<div style="font-size:12px;color:var(--text2);margin-top:2px"><span style="color:var(--text3)">'+esc0(l[0])+':</span> '+esc0(l[1])+' <span style="color:var(--text3)">→</span> <b style="color:var(--text)">'+esc0(l[2])+'</b></div>').join('')+
+            (it.note?'<div style="font-size:11px;color:var(--text3);margin-top:3px">'+esc0(it.note)+'</div>':'')+'</div>'+
+            '<div style="display:flex;gap:5px;flex-shrink:0">'+
+            (it.noApply?'':'<button class="btn '+(ap?'btn-blue':'')+'" data-pin="'+i+'" data-c="apply" style="'+(ap?'font-weight:700':'opacity:.6')+'">Apply</button>')+
+            '<button class="btn '+(!ap?'btn-blue':'')+'" data-pin="'+i+'" data-c="ignore" style="'+(!ap?'font-weight:700':'opacity:.6')+'">Ignore</button></div></div>';
+        });
+      });
+      const nIgn=Object.keys(pinIgnores()).length;
+      h+='<div class="modal-footer" style="display:flex;gap:8px;align-items:center;margin-top:16px;flex-wrap:wrap">'+
+        '<button class="btn" data-all="apply">Apply all</button><button class="btn" data-all="ignore">Ignore all</button>'+
+        (nIgn?'<button class="btn" data-clear="1" style="font-size:11px;opacity:.75">Forget '+nIgn+' remembered ignore'+(nIgn!==1?'s':'')+'</button>':'')+
+        '<span style="flex:1"></span><button class="btn" data-cancel="1">Cancel upload</button>'+
+        '<button class="btn btn-blue" data-done="1" style="font-weight:700">Done — '+items.filter(x=>x.choice==='apply').length+' to apply</button></div></div>';
+      bg.innerHTML=h;
+    };
+    bg.addEventListener('click',ev=>{
+      const t=ev.target.closest('button'); if(!t) return;
+      if(t.dataset.pin!=null){ items[+t.dataset.pin].choice=t.dataset.c; render(); }
+      else if(t.dataset.all){ items.forEach(it=>{ if(!it.noApply) it.choice=t.dataset.all; }); render(); }
+      else if(t.dataset.clear){ pinSaveIgnores({}); render(); }
+      else if(t.dataset.cancel){ bg.remove(); resolve({approved:[],cancelled:true,shown:items.length}); }
+      else if(t.dataset.done){
+        const o=pinIgnores(); items.forEach(it=>{ if(it.choice==='ignore') o[it.key]=it.sig; else delete o[it.key]; });
+        pinSaveIgnores(o); bg.remove();
+        resolve({approved:items.filter(it=>it.choice==='apply'),ignored:items.filter(it=>it.choice==='ignore'),cancelled:false,shown:items.length});
+      }
+    });
+    render(); document.body.appendChild(bg);
+  });
+}
+// Does Pinnacle's status agree with ours? Returns the status to propose, or null when they agree.
+// NEW≈ACTIVE and PIF≈COMPLETED are the same thing to Pinnacle.
+function pinStatusProposal(d, pstat, bal){
+  if(d.status_override||d.hhc_removed) return null;
+  const ours=d.status, ps=String(pstat||'').toUpperCase();
+  if(ps==='DEFAULT') return ours!=='DEFAULT' ? 'DEFAULT' : null;
+  if(ps==='ACTIVE'){
+    if(ours==='DEFAULT') return d.deal_type==='REFI'?'ACTIVE':'NEW';
+    return null;
+  }
+  if(ps==='COMPLETED'){ return ['NEW','ACTIVE','DEFAULT'].includes(ours) ? (bal<=0?'PIF':'COMPLETED') : null; }
+  if(bal<=0 && ['NEW','ACTIVE'].includes(ours)) return 'PIF';
+  return null;
+}
+function pinStatusItem(d, pstat, bal){
+  const p=pinStatusProposal(d,pstat,bal); if(!p) return null;
+  return {key:'status|'+pinDealKey(d), kind:'status', deal:d, lines:[['Status',d.status,p+' (Pinnacle: '+String(pstat||'').toUpperCase()+')']], fields:{Status:p}, sig:p, def:'apply'};
+}
+function pinMissingItem(d, source){
+  return {key:'missing|'+pinDealKey(d), kind:'missing', deal:d, lines:[['Status',d.status,'not in '+source]], fields:{HHCRemoved:1}, sig:'gone', def:'ignore',
+    note:'Apply = flag it "Removed by HHC" (stays on the sheet, drops out of PNL + write-offs). Only do this if HHC really took it off.'};
+}
+// merge approved items' Airtable fields per deal id
+function pinFieldsById(approved){
+  const m=new Map();
+  approved.forEach(it=>{ if(!it.deal||!it.deal._id||/^pending-/.test(String(it.deal._id))) return; m.set(it.deal._id,{...(m.get(it.deal._id)||{}),...it.fields}); });
+  return m;
+}
+async function pinWrite(byId){
+  const recs=[...byId.entries()].map(([id,fields])=>({id,fields}));
+  for(let i=0;i<recs.length;i+=10) await atFetch('PATCH','',{records:recs.slice(i,i+10),typecast:true});
+  return recs.length;
+}
+// CRM export: compare an existing deal against its export row (same normalisation as the import)
+function pinTermsItem(d, n){
+  const lines=[], f={};
+  const chk=(label,ours,theirs,tol,fld,fmtf)=>{ if(Math.abs((ours||0)-(theirs||0))>tol){ lines.push([label,fmtf(ours||0),fmtf(theirs||0)]); f[fld]=theirs; } };
+  const m$=v=>fmt$(v), mp=v=>(Math.round(v*100)/100)+'%';
+  chk('Funded',d.funded,n.funded,1.5,'Funded',m$);
+  chk('RTR',d.rtr,n.rtr,1.5,'RTR',m$);
+  chk('Commission',d.comm_amount,n.comm,1.5,'CommAmount',m$);
+  chk('Bank fees',d.bank_fees,n.fees,0.5,'BankFees',m$);
+  chk('Book %',d.book_pct,n.bookpct,0.05,'BookPct',mp);
+  if(!lines.length) return null;
+  const funded=f.Funded!=null?f.Funded:d.funded, rtr=f.RTR!=null?f.RTR:d.rtr, fees=f.BankFees!=null?f.BankFees:d.bank_fees,
+        bp=f.BookPct!=null?f.BookPct:d.book_pct, comm=f.CommAmount!=null?f.CommAmount:d.comm_amount;
+  const ml=calcML(funded,bp,fees,comm);
+  f.MaxLoss=ml; f.BookFunded=Math.round(funded*bp)/100; f.PNL=calcPNL(rtr,d.balance,bp,ml);
+  if(f.CommAmount!=null && funded) f.CommPct=Math.round(comm/funded*10000)/100;
+  lines.push(['Max loss',fmt$(d.max_loss||0),fmt$(ml)]);
+  return {key:'terms|'+pinDealKey(d), kind:'terms', deal:d, lines, fields:f, sig:JSON.stringify(lines.map(l=>l[2])), def:'apply'};
+}
+
 async function importCrmExport(file){
   if(!file) return;
   try{
@@ -1404,7 +1525,7 @@ async function importCrmExport(file){
       comm:ci('commission'), funded:ci('funded'), purch:ci('purchased'),
       freq:h.findIndex(x=>x.includes('payments freq')), pay:ci('estimated payments'),
       industry:ci('industry'), state:ci('state'), oname:ci('owner name'), oemail:ci('owner email'),
-      ocell:ci('owner cell'), ophone:ci('owner phone'), lastcleared:ci('last cleared payment date'),
+      ocell:ci('owner cell'), ophone:ci('owner phone'), lastcleared:ci('last cleared payment date'), bal:ci('balance'), stat:ci('status'),
       length:h.findIndex(x=>x.includes('original estimated contract length'))};
     if(C.lead<0||C.merch<0||C.funded<0){ showNotice('That does not look like the CRM deals export — headers not recognized.','error'); return; }
     const money=s=>parseFloat(String(s==null?'':s).replace(/[$,]/g,''))||0;
@@ -1428,11 +1549,24 @@ async function importCrmExport(file){
     const lcRow=i=>C.lastcleared<0?'':(mdy(rowsRaw[i]?rowsRaw[i][C.lastcleared]:null) || mdy(rows[i]?rows[i][C.lastcleared]:null));
     const existingByLead=new Map();
     deals.forEach(d=>{ const L=String(d.lead_id||'').trim(); if(L&&!existingByLead.has(L)) existingByLead.set(L,d); });
-    const newRows=[], backfills=[];
+    const newRows=[], backfills=[], matchedPairs=[], seenLeads=new Set();
     for(let i=1;i<rows.length;i++){
       const r=rows[i]; if(!r||!r[C.merch]) continue;
       r._df=dfRow(i); r._lc=lcRow(i);
       const lead=String(r[C.lead]||'').trim();
+      if(lead) seenLeads.add(lead);
+      if(lead){   // build 226: match the existing deal by Lead ID + funding date + RTR (Lead ID alone is not unique)
+        const cands=deals.filter(d=>String(d.lead_id||'').trim()===lead && d._id && !/^pending-/.test(String(d._id)));
+        if(cands.length){
+          let dp=C.dealpct>=0?money(r[C.dealpct]):100; if(!dp) dp=100; if(dp<=1.5) dp*=100; if(dp>100) dp=100;
+          let cb=money(r[C.bookpct]); if(!cb) cb=100; if(cb<=1.5) cb*=100; if(cb>100) cb=100;
+          const sc=100/dp, of=money(r[C.funded]);
+          const nrm={funded:Math.round(of*sc), rtr:Math.round(money(r[C.purch])*sc*100)/100, comm:Math.round(money(r[C.comm])*sc*100)/100,
+                     fees:money(r[C.ffee])+money(r[C.ofee]), bookpct:dp*cb/100};
+          let ex=cands.length===1?cands[0]:(cands.find(d=>d.date_funded===r._df&&Math.abs(d.rtr-nrm.rtr)<2)||cands.find(d=>Math.abs(d.rtr-nrm.rtr)<2)||null);
+          if(ex) matchedPairs.push({r,ex,nrm,bal:money(r[C.bal]),stat:C.stat>=0?String(r[C.stat]||'').trim():''});
+        }
+      }
       if(lead && existingByLead.has(lead)){
         const ex=existingByLead.get(lead);
         if(ex && ex._id && !/^pending-/.test(String(ex._id))){
@@ -1444,7 +1578,23 @@ async function importCrmExport(file){
       }
       newRows.push(r);
     }
-    if(!newRows.length && !backfills.length){ showNotice('Book is current — every deal in this export is already on the sheet.','success',7000); return; }
+    // build 226: change review for deals that already exist
+    {
+      const items=[];
+      matchedPairs.forEach(({ex,nrm,bal,stat})=>{
+        const t=pinTermsItem(ex,nrm); if(t) items.push(t);
+        const st=C.stat>=0?pinStatusItem(ex,stat,bal):null; if(st) items.push(st);
+        if(C.bal>=0 && bal>(ex.balance||0)+0.5 && (ex.balance||0)>0)
+          items.push({key:'balance|'+pinDealKey(ex), kind:'balance', deal:ex, lines:[['Balance',fmt$(ex.balance||0),fmt$(bal)]], fields:{Balance:bal, PNL:calcPNL(ex.rtr,bal,ex.book_pct,ex.max_loss)}, sig:String(bal), def:'apply', note:'Balance rose since the last sync — fee, adjustment or a returned payment? Ignore keeps our balance.'});
+      });
+      const matchedIds=new Set(matchedPairs.map(p=>p.ex._id));
+      deals.filter(d=>['NEW','ACTIVE','DEFAULT'].includes(d.status)&&!d.hhc_removed&&d.lead_id&&d._id&&!/^pending-/.test(String(d._id))&&!seenLeads.has(String(d.lead_id).trim())).forEach(d=>items.push(pinMissingItem(d,'the export')));
+      const rv=await pinReview('the all-deals export',items);
+      if(rv.cancelled) return;
+      if(rv.approved.length){ showLoading('Applying '+rv.approved.length+' change'+(rv.approved.length!==1?'s':'')+'...'); const nW=await pinWrite(pinFieldsById(rv.approved)); await loadDeals(); hideLoading(); showNotice('Applied '+rv.approved.length+' change'+(rv.approved.length!==1?'s':'')+' to '+nW+' deal'+(nW!==1?'s':'')+'.'+(rv.ignored&&rv.ignored.length?' '+rv.ignored.length+' ignored.':''),'success',9000); }
+      else if(rv.shown) showNotice(rv.shown+' difference'+(rv.shown!==1?'s':'')+' ignored.','info',6000);
+    }
+    if(!newRows.length && !backfills.length){ if(!document.getElementById('notice').classList.contains('show')) showNotice('Book is current — every deal in this export is already on the sheet.','success',7000); return; }
     if(newRows.length){
       const names=newRows.map(r=>'\u2022 '+String(r[C.merch]).trim()+'  ('+(r._df||'NO DATE')+' \u00b7 $'+money(r[C.funded]).toLocaleString()+')');
       const preview=names.slice(0,15).join('\n')+(names.length>15?'\n\u2026 and '+(names.length-15)+' more':'');
@@ -1964,7 +2114,7 @@ async function handleDailyReport(input) {
       const custI=ci('customer'),balI=ci('balance'),pctI=ci('% paid'),statI=ci('status'),leadI=ci('lead'),purchI=ci('purchased'),paidI=ci('paid today'),pmtdI=ci('paid this month');
       let updates=[],ambiguous=0,reinstated=0;
       const DAILY_TODAY=new Date().toISOString().slice(0,10);  // build 52: stamp date for payments seen today
-      const claimed=new Set();
+      const claimed=new Set(), touched=new Set(), pinItems=[], unmatchedRows=[];  // build 226: change review
       // Match precedence (June 10, 2026): LeadID alone when unique; LeadID+RTR
       // composite when the same merchant has multiple deals under one LeadID
       // (Pinnacle reuses LeadIDs — e.g. one merchant, two deals, same ID);
@@ -1983,6 +2133,7 @@ async function handleDailyReport(input) {
         if(lead){
           let cands=deals.filter(d=>d.lead_id===lead);
           if(cands.length>1&&purch) cands=cands.filter(d=>Math.abs(d.rtr-purch)<1);
+          cands.forEach(c=>touched.add(c._id));
           if(cands.length===1) m=cands[0];
           else if(cands.length>1){ ambiguous++; return; }
         }
@@ -1991,27 +2142,37 @@ async function handleDailyReport(input) {
         if(!m) m=deals.find(d=>squish(d.merchant)==name&&['NEW','ACTIVE','DEFAULT'].includes(d.status));
         if(m){
           if(claimed.has(m._id)){ ambiguous++; return; }  // two report rows -> one deal record: never double-write
-          claimed.add(m._id);
+          claimed.add(m._id); touched.add(m._id);
           // Status discipline: our lifecycle owns NEW/ACTIVE/PIF/COMPLETED.
           // The daily report may only (a) declare DEFAULT, (b) trigger PIF at zero balance.
           // Manually pinned deals (StatusOverride) keep their status — balances still sync.
+          // build 226: status changes are no longer applied silently — they go to the review pop-up
+          // (Pinnacle DEFAULT / back to ACTIVE / COMPLETED / PIF at zero balance). Manually pinned deals are skipped.
           let newStatus=null;
-          if(!m.status_override){
-            if(stat==='DEFAULT'&&m.status!=='DEFAULT') newStatus='DEFAULT';
-            // build 195: if Pinnacle now shows ACTIVE and we have this deal as DEFAULT (not manually
-            // pinned), reinstate it. Restore the original lifecycle status using deal_type so a
-            // first-time funding comes back as NEW and a refi/renewal comes back as ACTIVE.
-            else if(stat==='ACTIVE'&&m.status==='DEFAULT'){ newStatus=(m.deal_type==='REFI'?'ACTIVE':'NEW'); reinstated++; }
-            else if(bal<=0&&['NEW','ACTIVE'].includes(m.status)) newStatus='PIF';
-          }
+          { const si=pinStatusItem(m,stat,bal); if(si) pinItems.push(si); }
+          if(bal>(m.balance||0)+0.5 && (m.balance||0)>0)
+            pinItems.push({key:'balance|'+pinDealKey(m), kind:'balance', deal:m, lines:[['Balance',fmt$(m.balance||0),fmt$(bal)]], fields:{}, sig:String(bal), def:'apply', holdBalance:true, note:'Balance rose since the last sync — fee, adjustment or a returned payment? Ignore keeps our balance.'});
           // build 52 (option 2): the daily report owns the 30-day clock. If this row shows a payment —
           // Paid Today > 0, Paid This Month ticked up, or the balance dropped — stamp LastCleared = today.
           const paidToday = paidI>=0 ? (parseFloat(row[paidI])||0) : 0;
           const paidMtd   = pmtdI>=0 ? (parseFloat(row[pmtdI])||0) : 0;
           const paymentSeen = lcFieldOk && (paidToday>0 || paidMtd>(m.paid_mtd||0) || (m.balance!=null && bal < m.balance));
           updates.push({ id:m._id, fields:{ Balance:bal, PctPaid:pct, PNL:calcPNL(m.rtr,bal,m.book_pct,m.max_loss), ...(paidI>=0?{PaidToday:paidToday}:{}), ...(pmtdI>=0?{PaidMTD:paidMtd}:{}), ...(paymentSeen?{LastCleared:DAILY_TODAY}:{}), ...(newStatus?{Status:newStatus}:{}), ...(lead&&!m.lead_id?{LeadID:lead}:{}) }});
-        }
+        } else if(stat && stat!=='COMPLETED' && !(lead&&deals.some(d=>d.lead_id===lead))) unmatchedRows.push({name:String(row[custI]).trim(),lead,purch,bal,stat,date:row[1]});
       });
+      // build 226: review step before anything is written
+      deals.filter(d=>['NEW','ACTIVE','DEFAULT'].includes(d.status)&&!d.hhc_removed&&d._id&&!/^pending-/.test(String(d._id))&&!touched.has(d._id)&&!ambiguous).forEach(d=>pinItems.push(pinMissingItem(d,'the daily report')));
+      unmatchedRows.forEach(u=>pinItems.push({key:'info|'+u.lead+'|'+squish(u.name), kind:'info', noApply:true, deal:{}, label:esc0(u.name)+' <span style="color:var(--text3)">· Lead '+esc0(u.lead||'?')+'</span>', lines:[['Pinnacle status',u.stat,'balance '+fmt$(u.bal)]], fields:{}, sig:'x', note:'Not on our sheet. Run the all-deals export import to add it.'}));
+      {
+        const rv=await pinReview('the daily report',pinItems);
+        if(rv.cancelled){ return; }
+        const apr=pinFieldsById(rv.approved);
+        (rv.ignored||[]).forEach(it=>{ if(it.holdBalance){ const u=updates.find(x=>x.id===it.deal._id); if(u){ delete u.fields.Balance; delete u.fields.PctPaid; delete u.fields.PNL; } } });
+        updates.forEach(u=>{ const extra=apr.get(u.id); if(extra){ Object.assign(u.fields,extra); apr.delete(u.id); } });
+        // approved changes on deals that had no balance row (e.g. missing-from-report flags)
+        apr.forEach((fields,id)=>updates.push({id,fields}));
+        if(rv.shown) window._pinDailySummary=rv.approved.length+' applied, '+((rv.ignored||[]).length)+' ignored';
+      }
       if(ambiguous>0) showNotice(ambiguous+' row'+(ambiguous!==1?'s':'')+' skipped — same LeadID on multiple deals and amounts did not disambiguate. Update those balances manually.','warn',9000);
       if(!updates.length){ showNotice('No matching active deals found in report.','warn'); return; }
       // MONTH-END FREEZE (build 143): freeze on the LAST BUSINESS DAY of the month (after today's
@@ -2026,7 +2187,7 @@ async function handleDailyReport(input) {
       }
       await loadDeals();
       const reinstateMsg = reinstated ? ' · '+reinstated+' deal'+(reinstated!==1?'s':'')+' reinstated from DEFAULT.' : '';
-      showNotice('Synced '+updates.length+' deal'+(updates.length!==1?'s':'')+' — balances and PNL updated.'+reinstateMsg,'success');
+      showNotice('Synced '+updates.length+' deal'+(updates.length!==1?'s':'')+' — balances and PNL updated.'+(window._pinDailySummary?' Changes: '+window._pinDailySummary+'.':''),'success',9000); window._pinDailySummary='';
     }catch(err){ showNotice('Failed: '+err.message,'error'); }
     finally{ hideLoading(); }
   };
