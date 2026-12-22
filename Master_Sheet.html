@@ -537,7 +537,7 @@ select.badge:hover{filter:brightness(1.2)}
     <div class="sidebar">
       <div class="sidebar-logo">
         <h1>📋 Master Sheet</h1>
-        <span><b style="color:var(--text2)" title="FF &amp; legal on 3-month lag; clawback commission recovered same month as clawback; monthly paid buttons fixed.">LIVE · build 224</b></span>
+        <span><b style="color:var(--text2)" title="Build 225: Removed-by-HHC flag (shown, excluded from PNL + write-off totals). FF &amp; legal on 3-month lag; clawback commission recovered same month as clawback.">LIVE · build 225</b></span>
       </div>
       <div class="sidebar-nav">
         <div class="nav-section">Views</div>
@@ -1041,6 +1041,7 @@ const REQUIRED_FIELDS = [
   {name:'OrigFee',     type:'number', options:{precision:2}},
   {name:'KickbackPaid', type:'number', options:{precision:0}},
   {name:'StatusOverride', type:'number', options:{precision:0}},
+  {name:'HHCRemoved', type:'number', options:{precision:0}},  // build 225: 1 = HHC took the deal off our books (still in Pinnacle) — shown, but excluded from PNL + write-off totals
   {name:'PaidToday',   type:'number', options:{precision:2}},
   {name:'PaidMTD',     type:'number', options:{precision:2}},
   {name:'Industry',    type:'singleLineText'},
@@ -1113,6 +1114,7 @@ function dealToFields(d) {
     OrigFee:      d.orig_fee     || 0,
     KickbackPaid: d.kickback_paid|| 0,
     StatusOverride: d.status_override|| 0,
+    HHCRemoved:   d.hhc_removed ? 1 : 0,
     FinanceFeePct:d.finance_fee_pct!=null?d.finance_fee_pct:0.5,
     Notes:        d.notes        || ''
   };
@@ -1151,6 +1153,7 @@ function fieldsToDeal(id, f) {
     orig_fee:     f.OrigFee       || 0,
     kickback_paid:f.KickbackPaid  || 0,
     status_override:f.StatusOverride|| 0,
+    hhc_removed:  f.HHCRemoved ? 1 : 0,           // build 225
     finance_fee_pct: f.FinanceFeePct!=null?f.FinanceFeePct:0.5,
     paid_today:   f.PaidToday    || 0,
     paid_mtd:     f.PaidMTD      || 0,
@@ -1345,6 +1348,10 @@ function dealNameHtml(d){
   if(isExternalFunder(d.funder)) return '<span style="color:var(--peach)">'+d.merchant+'</span>';
   if(d.frequency==='Weekly')     return '<span class="wk-name">'+d.merchant+'</span>';
   return d.merchant;
+}
+function hhcTag(d){
+  if(!d.hhc_removed) return '';
+  return '<span title="HHC took this deal off our books. Still in Pinnacle, so it stays visible here, but it is excluded from PNL and write-off totals." style="display:inline-block;margin-left:5px;padding:1px 7px;border-radius:9px;font-size:9.5px;font-weight:700;letter-spacing:.4px;color:#fff;background:#6b7280;vertical-align:middle;white-space:nowrap">HHC REMOVED</span>';
 }
 function clawbackTag(d){
   if((d.clawback_state||'').toUpperCase()==='CLAWED') return `<span class="claw-tag claw-tag-done" title="Commission clawed back — booked into that month's Clawback (flows to PNL, 50/50).">✓ Clawed</span>`;
@@ -1924,7 +1931,12 @@ function manualPayChip(d){
 async function setDealStatus(id, val){
   const d=deals.find(x=>x._id===id); if(!d) return;
   try{
-    if(val==='__AUTO__'){
+    if(val==='__HHC_REMOVE__' || val==='__HHC_RESTORE__'){
+      const on = val==='__HHC_REMOVE__' ? 1 : 0;
+      await atFetch('PATCH','',{records:[{id, fields:{HHCRemoved:on}}]});
+      d.hhc_removed=on;
+      showNotice(on ? d.merchant+' flagged REMOVED BY HHC — still shown, but no longer counted in PNL or write-offs.' : d.merchant+' un-flagged — counts in PNL again.', 'success', 7000);
+    } else if(val==='__AUTO__'){
       await atFetch('PATCH','',{records:[{id, fields:{StatusOverride:0}}]});
       d.status_override=0;
       showNotice(d.merchant+' released to auto — next sync may adjust its status.','info');
@@ -2076,7 +2088,7 @@ function renderTable(){
     const esc=s=>String(s||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
     return`<tr class="${_break?'month-break':''}">
       <td style="color:var(--text3);font-size:11px;white-space:nowrap">${fmtDate(d.date_funded)}</td>
-      <td onclick="toggleContact(this,event)" data-contact="${hasContact(d)?encodeURIComponent(JSON.stringify({i:d.industry||'',s:d.state||'',n:d.owner_name||'',p:d.owner_phone||'',e:d.owner_email||''})):''}" style="font-weight:600;white-space:nowrap;cursor:${hasContact(d)?'pointer':'default'}" title="${esc(d.merchant)}${hasContact(d)?' — click for owner contact':''}${isExternalFunder(d.funder)?' — participation in '+esc(d.funder)+"'s deal":''}">${dealNameHtml(d)}${hasContact(d)?'<span style="opacity:.5;font-size:10px;margin-left:4px">📇</span>':''}${isRenewal?'<span class="renew-tag">🔁 Refi</span>':''}${clawbackTag(d)}</td>
+      <td onclick="toggleContact(this,event)" data-contact="${hasContact(d)?encodeURIComponent(JSON.stringify({i:d.industry||'',s:d.state||'',n:d.owner_name||'',p:d.owner_phone||'',e:d.owner_email||''})):''}" style="font-weight:600;white-space:nowrap;cursor:${hasContact(d)?'pointer':'default'}" title="${esc(d.merchant)}${hasContact(d)?' — click for owner contact':''}${isExternalFunder(d.funder)?' — participation in '+esc(d.funder)+"'s deal":''}">${dealNameHtml(d)}${hasContact(d)?'<span style="opacity:.5;font-size:10px;margin-left:4px">📇</span>':''}${isRenewal?'<span class="renew-tag">🔁 Refi</span>':''}${clawbackTag(d)}${hhcTag(d)}</td>
       <td style="color:var(--text2)">${fmt$(d.bank_fees)}</td>
       <td style="color:var(--text2)">${fmt$(d.comm_amount)}</td>
       <td style="font-size:11px;color:var(--text2);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.rep||'—'}</td>
@@ -2096,7 +2108,7 @@ function renderTable(){
       <td class="${nz(pnl)?(pnl>0?'pnl-pos':'pnl-neg'):''}">${fmt$(pnl)}</td>
       <td style="color:var(--text2);white-space:nowrap">${d.frequency==='Weekly'?'<span class="wk-name">'+lenTxt+'</span>':lenTxt}</td>
       <td><div class="progress-wrap"><div class="progress-bar"><div class="progress-fill ${fillCls}" style="width:${Math.min(pct*100,100)}%"></div></div><span class="pct-text">${(pct*100).toFixed(1)}%</span></div></td>
-      <td style="white-space:nowrap"><select class="badge ${badgeCls}" onchange="setDealStatus('${d._id}',this.value)" title="${d.status_override?'Manually pinned — sync will not change this status':'Status (auto) — pick one to pin it manually'}">${['NEW','ACTIVE','PIF','COMPLETED','DEFAULT'].map(s=>`<option value="${s}"${s===d.status?' selected':''}>${s}</option>`).join('')}${d.status_override?'<option value="__AUTO__">↺ release to auto</option>':''}</select>${d.status_override?'<span class="ovr-dot" title="Manually pinned — sync will not change this status">📌</span>':''}${csChip(d)}${manualPayChip(d)}</td>
+      <td style="white-space:nowrap"><select class="badge ${badgeCls}" onchange="setDealStatus('${d._id}',this.value)" title="${d.status_override?'Manually pinned — sync will not change this status':'Status (auto) — pick one to pin it manually'}">${['NEW','ACTIVE','PIF','COMPLETED','DEFAULT'].map(s=>`<option value="${s}"${s===d.status?' selected':''}>${s}</option>`).join('')}${d.status_override?'<option value="__AUTO__">↺ release to auto</option>':''}${d.hhc_removed?'<option value="__HHC_RESTORE__">↩ un-flag HHC removed</option>':'<option value="__HHC_REMOVE__">⛔ flag: removed by HHC</option>'}</select>${d.status_override?'<span class="ovr-dot" title="Manually pinned — sync will not change this status">📌</span>':''}${csChip(d)}${manualPayChip(d)}</td>
       <td style="font-size:11px;color:${isExternalFunder(d.funder)?'var(--peach)':'var(--text2)'}${isExternalFunder(d.funder)?';font-weight:600':''}">${d.funder||'—'}</td>
       <td style="white-space:nowrap;text-align:center"><input class="kb-edit" type="text" value="${d.kickback?fmt$(d.kickback):''}" placeholder="—" onchange="saveKickbackInline('${d._id}',this.value)" title="${d.kickback_paid?'Already distributed in a closed PNL month — changes will NOT flow to a new payout':'Kickback (upfront bank) — saves on enter/blur'}">${d.kickback_paid?'<span style="font-size:10px;color:var(--green)" title="Distributed">✓</span>':''}</td>
       <td style="font-size:11px;color:var(--text3);max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.iso||'—'}</td>
@@ -2626,7 +2638,7 @@ async function markAllocPaidGroup(gi){
 function renderMetrics(){
   const active=deals.filter(d=>['NEW','ACTIVE'].includes(d.status)),defs=deals.filter(d=>d.status==='DEFAULT');
   const pifs=deals.filter(d=>d.status==='PIF');
-  const rc=active.filter(d=>d.pct_paid>=(appSettings.refi_threshold||0.5)&&d.balance>0).length,totalPNL=deals.reduce((s,d)=>s+(d.pnl||0),0);
+  const rc=active.filter(d=>d.pct_paid>=(appSettings.refi_threshold||0.5)&&d.balance>0).length,totalPNL=deals.reduce((s,d)=>s+pnlOf(d),0);
   document.getElementById('m-active').textContent=active.length;
   document.getElementById('m-funded').textContent=fmtK(active.reduce((s,d)=>s+(d.book_funded||0),0));
   document.getElementById('m-rtr').textContent=fmtK(active.reduce((s,d)=>s+(d.book_payback||0),0));
@@ -2892,7 +2904,7 @@ async function maybeFreezeMonthEnd(){
       if(ym>frozenForMonth) continue;              // a future cohort has no place in an earlier month
       const key=ym+'|'+frozenForMonth;
       if(pnlFreeze[key]) continue;                 // already frozen for this month-end
-      const pnl=Math.round(groups[ym].reduce((s,d)=>s+(d.pnl||0),0)*100)/100;
+      const pnl=Math.round(groups[ym].reduce((s,d)=>s+pnlOf(d),0)*100)/100;
       toWrite.push({fields:{Cohort:ym, FrozenForMonth:frozenForMonth, FrozenPnl:pnl, FrozenAt:new Date().toISOString()}});
     }
   }
@@ -2929,6 +2941,9 @@ function getBilledClawMonths(){
   });
   return s;
 }
+
+// build 225: a deal HHC removed from our books still shows everywhere, but contributes $0 to PNL totals.
+function pnlOf(d){ return d.hhc_removed ? 0 : (d.pnl||0); }
 
 async function computePnl(){
   try{ await loadMonthlyManual(); }catch(e){ monthlyManual={}; }
@@ -2968,7 +2983,7 @@ async function computePnl(){
   // a future funding month (e.g. August while you're closing July) must not appear in July's PNL.
   const cohorts = Object.keys(groups).filter(ym=>ym<=curYM).sort().map(ym=>{
     const frozen = useFreeze ? pnlFreeze[ym+'|'+curYM] : null;
-    const pnl = frozen ? frozen.pnl : groups[ym].reduce((s,d)=>s+(d.pnl||0),0);
+    const pnl = frozen ? frozen.pnl : groups[ym].reduce((s,d)=>s+pnlOf(d),0);
     const ourEnd = pnl*HOUSE_SPLIT;
     const paid = pnlLedger[ym]?pnlLedger[ym].paid:0;
     const avail = ourEnd - paid;
@@ -3836,6 +3851,7 @@ function renderOutlook(){
   // move it into the "Still paying" column so its book_profit shows as a winner, not a write-off.
   const isDefPaidOff = d => d.status==='DEFAULT' && (d.balance||0) <= 0.5;
   const isWrittenOff = d => {
+    if(d.hhc_removed) return true;                        // build 225: removed by HHC — listed with the write-offs, but not counted
     if((d.collections_state||'').toUpperCase()==='LEGAL') return true;
     if(d.status==='DEFAULT') return !isDefPaidOff(d);   // paid-off default → not written off
     return false;
@@ -3855,7 +3871,9 @@ function renderOutlook(){
     const losers=ds.filter(isWrittenOff);
     const payers=ds.filter(d=>!isWrittenOff(d));
     const expected=payers.reduce((s,d)=>s+upsideOf(d),0);
-    const losses=losers.reduce((s,d)=>s+lossOf(d),0);
+    const counted=losers.filter(d=>!d.hhc_removed);       // build 225: HHC-removed deals show but never count
+    const removedN=losers.length-counted.length;
+    const losses=counted.reduce((s,d)=>s+lossOf(d),0);
     const outlook=expected-losses;
     const band = outlook>10000 ? 'good' : outlook>=0 ? 'tight' : 'bad';   // build 123: tight now 0-10k
     const bandLbl = band==='good'?'On track':band==='tight'?'Tight':'At risk';
@@ -3912,7 +3930,11 @@ function renderOutlook(){
       : '<div class="ol-empty-col">No deals still paying this month.</div>';
 
     const loserLines = losers.length
-      ? losers.slice().sort((a,b)=>lossOf(b)-lossOf(a)).map(d=>{
+      ? losers.slice().sort((a,b)=>((a.hhc_removed?1:0)-(b.hhc_removed?1:0))||(lossOf(b)-lossOf(a))).map(d=>{
+          if(d.hhc_removed){ // build 225: crossed out, flagged, excluded from the written-off total
+            const pv=d.pnl||0;
+            return `<div class="ol-row" style="opacity:.6"><span class="ol-namecell"><span class="nm" style="text-decoration:line-through">${esc0(d.merchant)}</span><span class="ol-tags"><span class="tag" style="background:#6b7280;color:#fff" title="HHC took this deal off our books — not counted in the written-off total">hhc removed</span></span></span>${balCell(d)}${pctBar(d)}<span class="v" style="text-decoration:line-through;color:var(--text3)">${pv>=0?fmt$(pv):'-'+fmt$(-pv)}</span></div>`;
+          }
           const tag = (d.collections_state||'').toUpperCase()==='LEGAL' ? '<span class="tag legal">legal</span>' : '<span class="tag default">default</span>';
           // build 150: written-off deals also show their bounce/collections tag (BOUNCING / STOP PMT
           // / suspended / lowered) so you can see how the deal died, not just that it's written off.
@@ -3931,7 +3953,7 @@ function renderOutlook(){
         <div class="ol-spine">
           <div class="ol-chip"><span class="n pnl-pos">${fmt$(expected)}</span><span class="k">Expected \u00b7 ${payers.length} paying</span></div>
           <span class="ol-op">\u2212</span>
-          <div class="ol-chip loss"><span class="n">${fmt$(Math.max(0,losses))}</span><span class="k">Written off \u00b7 ${losers.length}</span></div>
+          <div class="ol-chip loss"><span class="n">${fmt$(Math.max(0,losses))}</span><span class="k">Written off \u00b7 ${counted.length}</span></div>
         </div>
         <div class="ol-verdict">
           <div class="ol-verdict-num ${band}">${fmt$(outlook)}</div>
@@ -3952,7 +3974,7 @@ function renderOutlook(){
         <div class="ol-foot">
           <span><b>${ds.length}</b> funded</span>
           <span><b>${payers.length}</b> paying</span>
-          <span><b>${losers.length}</b> written off</span>
+          <span><b>${counted.length}</b> written off</span>${removedN?`<span><b>${removedN}</b> removed by HHC (not counted)</span>`:''}
           ${absorbNote}
           <span>Outlook: <b class="${outlook>=0?'pnl-pos':'pnl-neg'}">${fmt$(outlook)}</b></span>
         </div>
@@ -4018,7 +4040,7 @@ async function computeMonthlyRows(){
     // all funded deals, no clawback subtraction. Clawbacks are tracked separately. (Build 174's netting
     // was reverted: the Monthly tab shows total collected; the PNL tab handles realized/reversed.)
     const bonus=ds.reduce((s,d)=>s+(d.kickback||0),0);
-    const pnl=ds.reduce((s,d)=>s+(d.pnl||0),0);
+    const pnl=ds.reduce((s,d)=>s+pnlOf(d),0);   // build 225: HHC-removed deals excluded
     const ffees=ds.reduce((s,d)=>s+(d.finance_fee||0),0);
     const legal=manual.legal||0, clawback=manual.clawback||0;
     return {label, ym, isTotal, tdf, nw, rf, funding, bookFunding,
